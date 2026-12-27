@@ -85,6 +85,7 @@ body.locked .bar { mix-blend-mode: normal; color: var(--fg); }
 .frame > .ready { opacity: 1; }
 /* a clip waits behind its still and steps in front of it only while it runs smoothly */
 .frame > img { z-index: 1; }
+.frame > .tiny { z-index: 0; opacity: 1; transition: none; }
 .frame > video { z-index: 0; opacity: 1; transition: none; }
 .frame > video.live { z-index: 2; animation: clip-in .7s var(--ease); }
 @keyframes clip-in { from { opacity: 0; } }

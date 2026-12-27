@@ -1,9 +1,9 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=48';
-import { openSlim } from './slim.js?v=48';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=48';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=54';
+import { openSlim } from './slim.js?v=54';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=54';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -126,6 +126,12 @@ async function publish() {
     S.site.home = S.site.home.filter((t) => S.site.projects.find((x) => x.slug === t.p)?.media.some((x) => x.id === t.m));
     syncPhone();
     tree.push({ path: 'content/site.json', mode: '100644', type: 'blob', content: JSON.stringify(S.site, null, 2) + '\n' });
+    try {
+      let old = {};
+      try { old = JSON.parse(await gh(`/contents/content/tiny.json?ref=${ref.object.sha}`, { raw: true })); } catch {}
+      const file = await tinyFile(old);
+      if (file) tree.push({ path: 'content/tiny.json', mode: '100644', type: 'blob', content: file });
+    } catch (e) { console.warn('Tiny previews skipped', e); }
     // build the pages with the page template that is in the repository right now, not the copy this
     // Studio tab loaded earlier — otherwise an open, older Studio would roll the site back to old code
     let shells = allShells, liveV = STUDIO_V;
@@ -317,6 +323,29 @@ function forgetMedia(m) {
   }
 }
 
+/* ---------- tiny previews: a few pixels of every shot, sent along with the page ---------- */
+async function tinyOf(m) {
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.src = mediaUrl(m.type === 'video' ? m.poster : m.src);
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = 24; c.height = Math.max(1, Math.round((24 * img.naturalHeight) / img.naturalWidth));
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(img, 0, 0, c.width, c.height);
+  const webp = c.toDataURL('image/webp', 0.6);
+  return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.6);
+}
+// adds what is missing, drops what is gone; returns the new file, or null when nothing changed
+async function tinyFile(old) {
+  const all = S.site.projects.flatMap((p) => p.media), next = {};
+  for (const m of all) {
+    try { next[m.id] = old[m.id] || await tinyOf(m); } catch (e) { console.warn('No tiny preview for', m.id, e); }
+  }
+  return JSON.stringify(next) === JSON.stringify(old) ? null : JSON.stringify(next, null, 0).replaceAll('","', '",\n"') + '\n';
+}
+
 /* ---------- lighter clips ---------- */
 const HEAVY = 10 * 1048576;
 function sizeOf(path) {
@@ -349,22 +378,22 @@ function makeLighter(p, m) {
   const orig = originalOf(m), lighter = orig !== m.src;
   const name = orig.split('/').pop().replace(/^[a-z0-9]+-/, '').replace(/\.[^.]+$/, '');
   openSlim({
-    title: `${p.title} — ${name}`, url: mediaUrl(orig), size: sizeOf(orig), fetchBlob: fetchBlob(orig), inUse: lighter,
-    level: m.level ?? 2,
-    onUse: (blob, level) => {
+    title: `${p.title} — ${name}`, poster: mediaUrl(m.poster), ratio: m.ratio, size: sizeOf(orig), fetchBlob: fetchBlob(orig), inUse: lighter,
+    setting: m.light,
+    onUse: (blob, setting) => {
       // the original stays in the storage, so this can always be taken back
       if (lighter) dropVersion(m.src);
       else if (S.files.has(orig) && !S.files.get(orig).uploaded) S.before.set(m.id, orig);
       else m.orig = orig;
       m.src = addFile(`${orig.startsWith('r2:') ? 'r2:' : ''}media/${p.slug}/${uid()}-${name.replace(/-light$/, '').slice(0, 40)}-light.mp4`, blob);
-      m.level = level;
+      m.light = setting;
       render();
       toast('The lighter version is in place. Publish to put it on the site.', 5000);
     },
     onRestore: () => {
       dropVersion(m.src);
       m.src = orig;
-      delete m.orig; delete m.level; S.before.delete(m.id);
+      delete m.orig; delete m.light; S.before.delete(m.id);
       render();
       toast('Back to the original.', 4000);
     },

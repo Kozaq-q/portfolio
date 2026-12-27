@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=48';
-import { FONTS } from './shell.js?v=48';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=54';
+import { FONTS } from './shell.js?v=54';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -115,6 +115,7 @@ function next() {
   wanted.forEach(weigh);
   clearTimeout(soon);
   soon = setTimeout(() => {
+    if (pending.size) return; // stills first; the last one to arrive calls next() again
     const queue = [...wanted].filter((v) => !loading.has(v) && !here.has(v) && tries(v) < 2 && sizes.get(v) > 0);
     queue.sort((a, b) => tries(a) - tries(b) || sizes.get(a) - sizes.get(b));
     queue.slice(0, Math.max(0, lanes - loading.size)).forEach(start);
@@ -141,10 +142,12 @@ function play(v) {
   // start from the moment of the still (Studio takes it half a second in)
   v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); }, { once: true });
   v.addEventListener('seeked', go, { once: true });
+  // step in front of the still only when a picture has really been drawn
+  const live = () => { if (here.has(v)) v.classList.add('live'); };
   v.addEventListener('timeupdate', function moving() {
     if (v.paused || v.seeking || v.readyState < 3) return;
     v.removeEventListener('timeupdate', moving);
-    if (here.has(v)) v.classList.add('live');
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(live); else live();
   });
   v.src = here.get(v).url;
   v.load();
@@ -163,17 +166,38 @@ const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries)
   for (const e of entries) want(e.target, e.isIntersecting);
 }, { rootMargin: '40% 0px' }) : null;
 
+/* ---------- stills: the ones on screen load first, before any clip, and try again if they fail */
+let TINY = {};
+const pending = new Set(); // stills on their way
+const near = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { near.unobserve(e.target); e.target.fetchNow(); }
+}, { rootMargin: '100% 0px' }) : null;
+function still(img, url) {
+  let failed = 0;
+  const settle = () => { pending.delete(img); if (!pending.size) next(); };
+  img.fetchPriority = 'high';
+  img.onload = () => { img.classList.add('ready'); settle(); };
+  img.onerror = () => {
+    if (++failed > 4) return settle();
+    setTimeout(() => { img.src = `${url}${url.includes('?') ? '&' : '?'}again=${failed}`; }, 700 * failed);
+  };
+  img.fetchNow = () => { pending.add(img); setTimeout(settle, 8000); img.src = url; };
+  if (near) near.observe(img); else img.fetchNow();
+}
+
 function frame(m, { observe = true } = {}) {
   const f = document.createElement('div');
   f.className = 'frame';
   // the still is always there; a video plays on top of it. If the video layer ends a hair short of
   // the frame (iPhones), the same picture shows through instead of a line of background
+  if (TINY[m.id]) { // a thumbnail of a few pixels that came with the page: never an empty tile
+    const t = new Image();
+    t.className = 'tiny'; t.alt = ''; t.src = TINY[m.id];
+    f.append(t);
+  }
   const img = new Image();
-  img.decoding = 'async'; img.loading = 'lazy'; img.alt = '';
-  img.onload = () => img.classList.add('ready');
-  img.src = posterOf(m);
-  if (img.complete) img.classList.add('ready');
-  if (posterOf(m)) f.append(img);
+  img.alt = '';
+  if (posterOf(m)) { f.append(img); still(img, posterOf(m)); }
   if (m.type === 'video' && !REDUCED) {
     const v = document.createElement('video');
     v.muted = true; v.loop = true; v.playsInline = true;
@@ -420,9 +444,11 @@ function journal(p, main) {
 }
 
 async function main() {
+  const tiny = fetch(`${ROOT}content/tiny.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   const res = await fetch(`${ROOT}content/site.json`, { cache: 'no-cache' });
   const site = await res.json();
   doc.dataset.theme = site.settings.theme || 'light';
+  TINY = await Promise.race([tiny, new Promise((r) => setTimeout(r, 1200, {}))]);
   MEDIA = (site.settings.mediaBase || '').replace(/\/*$/, '/');
   const app = document.getElementById('app');
   const mainEl = document.createElement('main');

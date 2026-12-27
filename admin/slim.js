@@ -3,29 +3,20 @@
 const LIB = 'https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs';
 let lib = null;
 
-// intensity → longest side and the data rate for a full-HD, 25 fps picture (bits per second)
-export const LEVELS = [
-  { name: 'Very gentle', side: 1920, rate: 14e6 },
-  { name: 'Gentle', side: 1920, rate: 9e6 },
-  { name: 'Medium', side: 1920, rate: 5.5e6 },
-  { name: 'Strong', side: 1600, rate: 3.2e6 },
-  { name: 'Very strong', side: 1280, rate: 1.8e6 },
-];
+// how much of the file to keep, in % of the original; quick picks next to the slider
+const PICKS = [[85, 'Barely'], [70, 'Gentle'], [50, 'Half'], [30, 'Light'], [15, 'Very light']];
+const SIDES = [[0, 'Original'], [1600, '1600 px'], [1280, '1280 px']]; // longest side of the picture
+export const DEFAULT = { keep: 70, side: 0 };
 
 const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const mb = (n) => { const x = n / 1048576; return `${x < 10 ? x.toFixed(1) : Math.round(x)} MB`; };
 const even = (n) => Math.max(2, Math.round(n / 2) * 2);
 
-// what a level means for this clip: frame size and data rate
-function plan(level, info) {
-  const L = LEVELS[level];
-  const k = Math.min(1, L.side / Math.max(info.width, info.height));
-  const width = even(info.width * k), height = even(info.height * k);
-  const area = (width * height) / (L.side * L.side * 9 / 16);
-  const speed = Math.min(2, Math.max(0.8, (info.fps || 25) / 25));
-  return { width, height, bitrate: Math.round(L.rate * area * speed) };
-}
+const frameSize = (side, info) => {
+  const k = side ? Math.min(1, side / Math.max(info.width, info.height)) : 1;
+  return { width: even(info.width * k), height: even(info.height * k) };
+};
 
 async function read(blob) {
   lib ||= import(LIB).catch((e) => { lib = null; throw new Error('Could not load the video tool. Check your internet connection and try again.'); });
@@ -36,43 +27,57 @@ async function read(blob) {
   return { M, input, track };
 }
 
-async function encode(blob, level, onProgress, job) {
+// Encoders tend to leave part of the room unused, which costs quality for nothing. So the clip is
+// encoded again with a corrected data rate until the file really is as big as you allowed.
+async function encode(blob, { keep, side }, onProgress, job) {
   const { M, input, track } = await read(blob);
-  const { averagePacketRate: fps } = await track.computePacketStats(120);
-  const p = plan(level, { width: track.displayWidth, height: track.displayHeight, fps });
   if (!(await track.canDecode())) throw new Error("This browser can't read the clip's format. Try Chrome or Safari, or export the clip as H.264.");
-  if (!(await M.canEncodeVideo('avc', p))) throw new Error("This browser can't make H.264 video. Open Studio in Chrome or Safari.");
-  const target = new M.BufferTarget();
-  const output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target });
-  const conv = await M.Conversion.init({
-    input, output,
-    video: { codec: 'avc', width: p.width, height: p.height, fit: 'fill', bitrate: p.bitrate, keyFrameInterval: 2, forceTranscode: true },
-    audio: { discard: true }, // clips play without sound on the site
-    showWarnings: false,
-  });
-  if (!conv.isValid) throw new Error("This clip can't be converted in this browser.");
-  conv.onProgress = onProgress;
-  job.cancel = () => conv.cancel();
-  if (job.stopped) { await conv.cancel(); return null; }
-  await conv.execute();
-  return new Blob([target.buffer], { type: 'video/mp4' });
+  const { width, height } = frameSize(side, { width: track.displayWidth, height: track.displayHeight });
+  const duration = await input.computeDuration(), want = (blob.size * keep) / 100;
+  let rate = Math.round((want * 8) / duration), best = null, last = 0;
+  if (!(await M.canEncodeVideo('avc', { width, height, bitrate: rate }))) throw new Error("This browser can't make H.264 video. Open Studio in Chrome or Safari.");
+  for (let pass = 1; pass <= 5; pass++) {
+    const target = new M.BufferTarget();
+    const conv = await M.Conversion.init({
+      input: (await read(blob)).input,
+      output: new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target }),
+      video: { codec: 'avc', width, height, fit: 'fill', bitrate: rate, keyFrameInterval: 5, forceTranscode: true },
+      audio: { discard: true }, // clips play without sound on the site
+      showWarnings: false,
+    });
+    if (!conv.isValid) throw new Error("This clip can't be converted in this browser.");
+    conv.onProgress = (x) => onProgress(x, pass);
+    job.cancel = () => conv.cancel();
+    if (job.stopped) { await conv.cancel(); return null; }
+    await conv.execute();
+    if (job.stopped) return null;
+    const out = new Blob([target.buffer], { type: 'video/mp4' }), size = out.size;
+    // the best one is the biggest that stays within the limit
+    if (!best || (size <= want * 1.03 ? best.size > want * 1.03 || size > best.size : size < best.size)) best = out;
+    if (size > want * 0.95 && size <= want * 1.03) break;
+    if (pass > 1 && rate > last.rate && size < last.size * 1.02) break; // it has all it can use
+    last = { rate, size };
+    rate = Math.round(rate * Math.min(4, Math.max(0.4, (want * 0.99) / size)));
+  }
+  return best;
 }
 
 /* title     what to call the clip
-   url       the original, for showing it at once
+   poster    its still, shown until the original has been fetched; ratio = its proportions
    size      bytes of the original (or a promise)
    fetchBlob (onProgress) → the original file
    inUse     bytes of the lighter version already in use, if any
-   onUse     (blob, level) the lighter version was accepted
+   setting   { keep, side } to begin with
+   onUse     (blob, setting) the lighter version was accepted
    onRestore go back to the original (only when inUse) */
-export function openSlim({ title, url, size, fetchBlob, inUse, level = 2, onUse, onRestore }) {
+export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse, setting = DEFAULT, onUse, onRestore }) {
   const el = h(`
     <dialog class="slim" aria-label="Make the clip lighter">
       <header><h2>Make lighter</h2><span class="mute">${esc(title)}</span><button class="btn quiet" data-close aria-label="Close">×</button></header>
       <div class="cmp" data-cmp>
-        <div class="pic"><video data-a muted loop playsinline crossorigin="anonymous" src="${esc(url)}"></video><video data-b muted loop playsinline hidden></video></div>
+        <div class="pic">${poster ? `<img src="${esc(poster)}" alt="">` : ''}<video data-a muted loop playsinline></video><video data-b muted loop playsinline hidden></video></div>
         <i class="cut" hidden></i>
-        <span class="tag l">Original</span><span class="tag r" hidden>Lighter</span>
+        <span class="tag l" data-orig>Original</span><span class="tag r" hidden>Lighter</span>
         <div class="busy" hidden><p></p><progress max="1" value="0"></progress><button class="btn" data-stop>Cancel</button></div>
       </div>
       <div class="play">
@@ -81,10 +86,14 @@ export function openSlim({ title, url, size, fetchBlob, inUse, level = 2, onUse,
         <input type="range" data-time min="0" max="1" step="0.001" value="0" aria-label="Position in the clip">
         <span class="seg" role="group" aria-label="Zoom">${[1, 2, 4].map((z) => `<button data-zoom="${z}" aria-pressed="${z === 1}">${z === 1 ? 'Fit' : z + '×'}</button>`).join('')}</span>
       </div>
-      <p class="hint" data-tip>Choose how strong, then make a preview.</p>
+      <p class="hint" data-tip>Choose how much of the file to keep, then make a preview.</p>
       <div class="set">
-        <label><span>How strong: <b data-name></b></span><input type="range" data-level min="0" max="${LEVELS.length - 1}" step="1" value="${level}"><small><i>better picture</i><i>smaller file</i></small></label>
-        <dl><div><dt>Original</dt><dd data-now>…</dd></div><div><dt data-afterlabel>After, up to</dt><dd data-after>…</dd></div><div><dt>Saves</dt><dd data-saves>…</dd></div></dl>
+        <div>
+          <label><span>Keep <b data-name></b> of the file</span><input type="range" data-keep min="5" max="95" step="1" value="${100 - setting.keep}"><small><i>best picture</i><i>smallest file</i></small></label>
+          <div class="picks">${PICKS.map(([k, n]) => `<button class="btn quiet" data-pick-keep="${k}">${n} · ${k}%</button>`).join('')}</div>
+          <div class="side">Picture size <span class="seg" role="group" aria-label="Picture size">${SIDES.map(([v, n]) => `<button data-side="${v}" aria-pressed="${v === setting.side}">${n}</button>`).join('')}</span></div>
+        </div>
+        <dl><div><dt>Original</dt><dd data-now>…</dd></div><div><dt data-afterlabel>After, about</dt><dd data-after>…</dd></div><div><dt>Saves</dt><dd data-saves>…</dd></div></dl>
       </div>
       <p class="err" data-err hidden></p>
       <footer>
@@ -97,34 +106,36 @@ export function openSlim({ title, url, size, fetchBlob, inUse, level = 2, onUse,
     </dialog>`);
   const $ = (s) => el.querySelector(s);
   const A = $('[data-a]'), B = $('[data-b]'), cmp = $('[data-cmp]'), busy = $('.busy'), time = $('[data-time]');
-  const made = new Map(); // level → { blob, url }
-  let blob = null, bytes = 0, job = null, cut = 0.5, zoom = 1, at = [50, 50], playing = true, closed = false, fps = 25;
+  const made = new Map(); // setting → { blob, url }
+  let blob = null, bytes = 0, job = null, cut = 0.5, zoom = 1, at = [50, 50], playing = true, closed = false, fps = 25, info = null;
 
-  const levelNow = () => Number($('[data-level]').value);
+  let side = setting.side;
+  const now = () => ({ keep: 100 - Number($('[data-keep]').value), side });
+  const key = () => `${now().keep}/${side}`;
   function numbers() {
-    const l = levelNow(), done = made.get(l);
-    $('[data-name]').textContent = LEVELS[l].name;
+    const { keep } = now(), done = made.get(key());
+    $('[data-name]').textContent = `${keep}%`;
     $('[data-now]').textContent = bytes ? mb(bytes) : '…';
-    const after = done ? done.blob.size
-      : A.videoWidth && A.duration ? (plan(l, { width: A.videoWidth, height: A.videoHeight, fps }).bitrate * A.duration) / 8 : 0;
-    $('[data-afterlabel]').textContent = done ? 'After' : 'After, up to';
+    const after = done ? done.blob.size : (bytes * keep) / 100;
+    el.querySelectorAll('[data-pick-keep]').forEach((b) => b.classList.toggle('on', Number(b.dataset.pickKeep) === keep));
+    $('[data-afterlabel]').textContent = done ? 'After' : 'After, about';
     $('[data-after]').textContent = after ? (done ? '' : '~') + mb(after) : '…';
     const save = after && bytes ? 1 - after / bytes : null;
-    $('[data-saves]').textContent = save == null ? '…' : save > 0.03 ? `${Math.round(save * 100)}%` : 'nothing';
+    $('[data-saves]').textContent = save == null ? '…' : save > 0.01 ? `${Math.round(save * 100)}%` : 'nothing';
+    for (const x of el.querySelectorAll('.play button, .play input')) x.disabled = !A.videoWidth;
     $('[data-make]').disabled = !!job || !!done;
     $('[data-make]').textContent = done ? 'Preview ready' : 'Make preview';
     $('[data-use]').disabled = !!job || !done || done.blob.size >= bytes;
-    $('[data-level]').disabled = !!job;
     $('[data-tip]').textContent = done
       ? 'Left of the line: the original. Right: the lighter version. Drag the line; pause and zoom in to look at grain, skin and dark areas.'
-      : save != null && save <= 0.03 ? "This clip is already about this light — choose a stronger setting, or leave it as it is."
-        : 'Choose how strong, then make a preview. Nothing changes on the site until you accept it and publish.';
+      : 'Choose how much of the file to keep, then make a preview. Nothing changes on the site until you accept it and publish.';
     showB(done);
   }
   function showB(done) {
     for (const x of [B, $('.cut'), $('.tag.r')]) x.hidden = !done;
     if (done && B.dataset.src !== done.url) {
       B.dataset.src = done.url; B.src = done.url;
+      B.classList.add('late'); // hidden until it stands on the same moment as the original
       B.onloadeddata = () => { B.currentTime = A.currentTime; if (playing) B.play().catch(() => {}); };
     }
     if (!done) B.pause();
@@ -145,11 +156,15 @@ export function openSlim({ title, url, size, fetchBlob, inUse, level = 2, onUse,
   };
   const jump = (t) => { t = Math.min(Math.max(0, t), (A.duration || 1) - 0.01); A.currentTime = t; if (!B.hidden) B.currentTime = t; };
   let raf = 0;
+  B.addEventListener('timeupdate', () => { if (Math.abs(A.currentTime - B.currentTime) < 0.08) B.classList.remove('late'); });
+  B.addEventListener('seeked', () => { if (!playing) B.classList.remove('late'); });
   const tick = () => {
     if (closed) return;
-    if (playing && !B.hidden && !A.seeking && !B.seeking) {
-      const d = Math.abs(A.currentTime - B.currentTime);
-      if (d > 0.06 && d < (A.duration || 1) - 0.3) B.currentTime = A.currentTime;
+    // keep both on the same frame: a small lag is caught up by speed, a big one by a jump
+    if (playing && !B.hidden && B.readyState > 1 && !A.seeking && !B.seeking) {
+      const d = A.currentTime - B.currentTime;
+      if (Math.abs(d) > 0.35) { B.currentTime = A.currentTime + 0.06; B.playbackRate = 1; }
+      else B.playbackRate = Math.abs(d) < 0.012 ? 1 : 1 + Math.max(-0.4, Math.min(0.4, d * 4));
     }
     if (document.activeElement !== time || playing) time.value = A.duration ? A.currentTime / A.duration : 0;
     raf = requestAnimationFrame(tick);
@@ -157,20 +172,49 @@ export function openSlim({ title, url, size, fetchBlob, inUse, level = 2, onUse,
   const fail = (e) => { const p = $('[data-err]'); p.hidden = !e; p.textContent = e ? e.message || String(e) : ''; };
   const wait = (text, x) => { busy.hidden = text == null; if (text != null) { $('.busy p').textContent = text; $('.busy progress').value = x || 0; } };
 
+  // the original is fetched as soon as the window opens; the preview needs it anyway
+  let getting = null, got = 0, urlA = '';
+  const original = () => getting ||= (async () => {
+    const mine = {};
+    loadJob = mine;
+    try {
+      const b = await fetchBlob((x) => {
+        got = x;
+        if (closed) return;
+        $('[data-orig]').textContent = `Loading the original… ${Math.round(x * 100)}%`;
+        if (job && !blob) wait(`Loading the original… ${Math.round(x * 100)}%`, x);
+      }, mine);
+      if (closed) return null;
+      blob = b; bytes = b.size;
+      urlA = URL.createObjectURL(b);
+      A.preload = 'auto'; A.src = urlA; A.load();
+      // length and size of the picture straight from the file, so the estimate needs no player
+      read(b).then(async ({ input, track }) => {
+        const { averagePacketRate } = await track.computePacketStats(120);
+        info = { width: track.displayWidth, height: track.displayHeight, fps: averagePacketRate, duration: await input.computeDuration() };
+        fps = averagePacketRate || fps;
+        if (!closed) numbers();
+      }).catch((e) => console.warn('Could not read the clip ahead', e));
+      if (playing) A.play().catch(() => {});
+      $('[data-orig]').textContent = 'Original';
+      return b;
+    } catch (e) { getting = null; if (!closed) $('[data-orig]').textContent = 'Original (still)'; throw e; }
+  })();
+  let loadJob = null;
+
   async function make() {
-    const l = levelNow(), mine = (job = { stopped: false });
+    const set = now(), k = key(), mine = (job = { stopped: false });
     fail(); numbers();
     try {
       if (!blob) {
-        wait('Getting the original…');
-        const got = await fetchBlob((x) => { if (job === mine) wait(`Getting the original… ${Math.round(x * 100)}%`, x); }, mine);
-        if (mine.stopped) return;
-        blob = got; bytes = got.size;
+        wait(`Loading the original… ${Math.round(got * 100)}%`, got);
+        await original();
+        if (mine.stopped || closed) return;
       }
       wait('Making the lighter version…');
-      const out = await encode(blob, l, (x) => { if (job === mine) wait(`Making the lighter version… ${Math.round(x * 100)}%`, x); }, mine);
+      const out = await encode(blob, set, (x, pass) => { if (job === mine) wait(`${pass > 1 ? `Refining the quality (${pass})` : 'Making the lighter version'}… ${Math.round(x * 100)}%`, x); }, mine);
       if (mine.stopped || !out) return;
-      made.set(l, { blob: out, url: URL.createObjectURL(out) });
+      made.set(k, { blob: out, url: URL.createObjectURL(out) });
     } catch (e) {
       if (!mine.stopped) { console.error(e); fail(e); }
     } finally {
@@ -181,6 +225,8 @@ export function openSlim({ title, url, size, fetchBlob, inUse, level = 2, onUse,
   function close() {
     if (closed) return;
     stop(); closed = true;
+    if (!blob) loadJob?.cancel?.();
+    if (urlA) URL.revokeObjectURL(urlA);
     cancelAnimationFrame(raf);
     for (const v of [A, B]) { v.pause(); v.removeAttribute('src'); v.load(); }
     for (const m of made.values()) URL.revokeObjectURL(m.url);
@@ -193,12 +239,19 @@ export function openSlim({ title, url, size, fetchBlob, inUse, level = 2, onUse,
   $('[data-stop]').onclick = stop;
   // once the original is here a new preview takes a moment, so it follows the slider by itself
   let later = 0;
-  $('[data-level]').oninput = () => {
-    fail(); numbers();
+  const changed = () => {
+    fail(); if (job && blob) stop(); numbers();
     clearTimeout(later);
-    if (blob) later = setTimeout(() => { if (!closed && !job && !made.has(levelNow())) make(); }, 350);
+    if (blob && made.size) later = setTimeout(() => { if (!closed && !job && !made.has(key())) make(); }, 500);
   };
-  $('[data-use]').onclick = () => { const d = made.get(levelNow()); if (!d) return; const l = levelNow(); close(); onUse(d.blob, l); };
+  $('[data-keep]').oninput = changed;
+  el.querySelectorAll('[data-pick-keep]').forEach((b) => (b.onclick = () => { $('[data-keep]').value = 100 - Number(b.dataset.pickKeep); changed(); }));
+  el.querySelectorAll('[data-side]').forEach((b) => (b.onclick = () => {
+    side = Number(b.dataset.side);
+    el.querySelectorAll('[data-side]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    changed();
+  }));
+  $('[data-use]').onclick = () => { const d = made.get(key()), set = now(); if (!d) return; close(); onUse(d.blob, set); };
   if (inUse) $('[data-restore]').onclick = () => { close(); onRestore(); };
   $('[data-pp]').onclick = () => toggle(!playing);
   el.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { toggle(false); jump(A.currentTime + Number(b.dataset.step) / fps); }));
@@ -215,10 +268,13 @@ export function openSlim({ title, url, size, fetchBlob, inUse, level = 2, onUse,
   cmp.onpointermove = (e) => { const [x, y] = place(e); if (drag) cut = x; else if (zoom > 1) at = [x * 100, y * 100]; else return; draw(); };
   cmp.onpointerup = cmp.onpointercancel = () => { drag = false; };
 
+  cmp.style.aspectRatio = String(ratio); cmp.style.setProperty('--r', ratio);
   A.onloadedmetadata = () => { cmp.style.aspectRatio = `${A.videoWidth} / ${A.videoHeight}`; cmp.style.setProperty('--r', A.videoWidth / A.videoHeight); numbers(); };
-  A.onerror = () => { if (!closed) fail(new Error("The original can't be shown in this browser.")); };
+  A.addEventListener('timeupdate', () => { if (A.readyState > 1) $('.pic img')?.remove(); }); // the still has done its job
+  A.onerror = () => { if (!closed && A.hasAttribute('src')) fail(new Error("The original can't be shown in this browser.")); };
   Promise.resolve(size).then((n) => { if (!closed && !bytes) { bytes = n || 0; numbers(); } });
   document.body.append(el);
   el.showModal();
   numbers(); toggle(true); tick();
+  original().catch((e) => { if (!closed) fail(e); });
 }

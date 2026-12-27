@@ -220,7 +220,11 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .slim header .btn { margin-left: auto; font-size: 18px; line-height: 1; }
 .slim .mute { color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slim .cmp { position: relative; overflow: hidden; margin: 0 auto; width: min(100%, calc(56vh * var(--r, 1.78))); aspect-ratio: 16 / 9; background: #0f0f0e; touch-action: none; user-select: none; -webkit-user-select: none; cursor: ew-resize; }
-.slim .pic, .slim .pic video { position: absolute; inset: 0; width: 100%; height: 100%; }
+.slim { outline: none; }
+.slim .pic img { object-fit: cover; }
+.slim .pic .late { visibility: hidden; }
+.slim .play input:disabled { opacity: .4; }
+.slim .pic, .slim .pic img, .slim .pic video { position: absolute; inset: 0; width: 100%; height: 100%; }
 .slim .pic video { object-fit: fill; pointer-events: none; }
 .slim .cut { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); pointer-events: none; }
 .slim .cut::after { content: ""; position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.45); }
@@ -236,6 +240,9 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .slim .set b { font-weight: 500; color: var(--fg); }
 .slim .set small { display: flex; justify-content: space-between; color: var(--mute); font-size: 11px; } .slim .set small i { font-style: normal; }
 .slim dl { display: flex; gap: 28px; margin: 0; } .slim dt { color: var(--mute); font-size: 12px; } .slim dd { margin: 0; font-size: 20px; white-space: nowrap; min-width: 74px; }
+.slim .picks { display: flex; flex-wrap: wrap; gap: 2px 6px; margin: 6px 0 10px -6px; font-size: 12px; }
+.slim .picks .on { color: var(--fg); text-decoration: underline; text-underline-offset: 4px; }
+.slim .side { display: flex; align-items: center; gap: 10px; color: var(--mute); font-size: 12px; } .slim .side .seg button { padding: 4px 9px; }
 .slim .err { color: var(--warn); }
 .slim footer { display: flex; flex-wrap: wrap; gap: 8px; } .slim footer .spacer { flex: 1; }
 .slim .btn:disabled { opacity: .4; cursor: default; }
