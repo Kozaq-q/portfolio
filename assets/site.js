@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=40';
-import { FONTS } from './shell.js?v=40';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=45';
+import { FONTS } from './shell.js?v=45';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -33,14 +33,135 @@ export function embedUrl(link, autoplay = true) {
   return link;
 }
 
-/* ---------- media: videos play only while on screen ---------- */
-const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
-  for (const e of entries) {
-    const v = e.target;
-    if (e.isIntersecting && !v.dataset.hold) { if (!v.src) v.src = v.dataset.src; v.play().catch(() => {}); }
-    else if (!v.paused) v.pause();
+/* ---------- media: stills first, clips once they have loaded ----------
+   Every frame shows its still while the page fetches its clip in the background. Only a clip that
+   is here in full gets played, so it can't stutter; it starts from the very moment the still was
+   taken, and the picture simply comes to life. (Browsers' own buffering is no use for this: a
+   paused clip stops loading, a playing one forgets its beginning.) Only when the connection is
+   hopeless does the page stop fetching clips and stay with the stills. */
+const LANES = [2, 4];         // clips fetched side by side: at first, and at most once they do well
+const CHECK = 9000;           // ms between looks at how fast a clip is arriving
+const TOO_LONG = 90;          // s: a clip that would need longer than this steps aside…
+const TOO_LONG_AGAIN = 240;   // …and gets a second, longer chance after the others
+const STRIKES = 4;            // clips given up in a row before the page settles for stills
+const STILLS_FOR = 10 * 60e3; // then it stays that way for this long, also on the next pages
+const KEEP = 300e6;           // bytes of clips kept at hand; beyond it the ones scrolled away go
+
+const wanted = new Set();    // clips on or near the screen, in the order they appeared
+const loading = new Map();   // clip → its request
+const here = new Map();      // clip → { url, size }: fetched in full, oldest first
+let strikes = 0;
+let lanes = LANES[0];
+let stills = (() => {
+  // Data Saver or a 2G phone. Chrome's finer guesses ("3g") are often wrong, so everyone else is
+  // judged by how the clips really arrive
+  const c = navigator.connection;
+  if (c && (c.saveData || /2g/.test(c.effectiveType || ''))) return true;
+  try { return Date.now() - Number(sessionStorage.getItem('stills') || 0) < STILLS_FOR; } catch { return false; }
+})();
+
+const tries = (v) => Number(v.dataset.tries || 0);
+const cancel = (v) => { const r = loading.get(v); loading.delete(v); clearInterval(r?.timer); r?.abort(); };
+function giveUp(v) {
+  cancel(v);
+  v.dataset.tries = tries(v) + 1;
+  lanes = 1;
+  if (++strikes >= STRIKES && !stills) {
+    stills = true;
+    try { sessionStorage.setItem('stills', Date.now()); } catch {}
+    [...loading.keys()].forEach(cancel);
   }
-}, { rootMargin: '120px 0px' }) : null;
+  next();
+}
+function start(v) {
+  const r = new XMLHttpRequest();
+  let got = 0, total = 0, before = 0, looks = 0;
+  r.open('GET', v.dataset.src);
+  r.responseType = 'blob';
+  r.onprogress = (e) => { got = e.loaded; total = e.total; };
+  r.onload = () => {
+    const file = r.response; // keep it: cancel() also empties the request
+    if (r.status >= 400 || !file?.size) return giveUp(v);
+    cancel(v);
+    here.set(v, { url: URL.createObjectURL(file), size: file.size });
+    strikes = 0;
+    lanes = Math.min(LANES[1], lanes + 1);
+    tidy();
+    if (wanted.has(v)) play(v);
+    next();
+  };
+  r.onerror = () => giveUp(v);
+  r.timer = setInterval(() => {
+    const speed = (got - before) / (CHECK / 1000);
+    before = got;
+    // nobody sees the wait, so be patient; the first look is too early to tell
+    if (document.hidden || !looks++) return;
+    if (!speed || !total || (total - got) / speed > (tries(v) ? TOO_LONG_AGAIN : TOO_LONG)) giveUp(v);
+  }, CHECK);
+  loading.set(v, r);
+  r.send();
+}
+// lightest clips first, so the page comes to life soon and heavy ones don't hold up the rest
+const sizes = new Map();     // clip → bytes, a promise at first
+const weigh = (v) => {
+  if (sizes.has(v)) return;
+  sizes.set(v, fetch(v.dataset.src, { method: 'HEAD' })
+    .then((r) => Number(r.headers.get('content-length')) || 20e6, () => 20e6)
+    .then((n) => { sizes.set(v, n); next(); }));
+};
+let soon = 0;
+function next() {
+  if (stills) return;
+  wanted.forEach(weigh);
+  clearTimeout(soon);
+  soon = setTimeout(() => {
+    const queue = [...wanted].filter((v) => !loading.has(v) && !here.has(v) && tries(v) < 2 && sizes.get(v) > 0);
+    queue.sort((a, b) => tries(a) - tries(b) || sizes.get(a) - sizes.get(b));
+    queue.slice(0, Math.max(0, lanes - loading.size)).forEach(start);
+  }, 150);
+}
+// don't fill a phone's memory: let go of the oldest clips that were scrolled away
+function tidy() {
+  let sum = 0;
+  for (const c of here.values()) sum += c.size;
+  for (const [v, c] of [...here]) {
+    if (sum <= KEEP) return;
+    if (wanted.has(v)) continue;
+    v.classList.remove('live');
+    v.removeAttribute('src'); v.load();
+    URL.revokeObjectURL(c.url);
+    here.delete(v);
+    sum -= c.size;
+  }
+}
+function play(v) {
+  // if playing isn't allowed (e.g. Low Power Mode) the still simply stays
+  const go = () => { if (wanted.has(v)) v.play().catch(() => {}); };
+  if (v.hasAttribute('src')) return go();
+  // start from the moment of the still (Studio takes it half a second in)
+  v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); }, { once: true });
+  v.addEventListener('seeked', go, { once: true });
+  v.addEventListener('timeupdate', function moving() {
+    if (v.paused || v.seeking || v.readyState < 3) return;
+    v.removeEventListener('timeupdate', moving);
+    if (here.has(v)) v.classList.add('live');
+  });
+  v.src = here.get(v).url;
+  v.load();
+}
+function want(v, on) {
+  if (on) {
+    wanted.add(v);
+    if (here.has(v)) play(v); else next();
+    return;
+  }
+  wanted.delete(v);
+  v.pause();
+  next();
+}
+const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const e of entries) want(e.target, e.isIntersecting);
+}, { rootMargin: '40% 0px' }) : null;
 
 function frame(m, { observe = true } = {}) {
   const f = document.createElement('div');
@@ -59,7 +180,6 @@ function frame(m, { observe = true } = {}) {
     v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
     v.preload = 'none';
     v.dataset.src = src(m.src);
-    v.classList.add('ready');
     if (observe && io) io.observe(v);
     f.append(v);
   }
@@ -68,7 +188,9 @@ function frame(m, { observe = true } = {}) {
 const playIn = (f, on) => {
   const v = f.querySelector('video');
   if (!v) return;
-  if (on) { if (!v.src) v.src = v.dataset.src; v.play().catch(() => {}); } else v.pause();
+  want(v, on);
+  // a preview someone asked for doesn't queue behind the clips on the page
+  if (on && !stills && !here.has(v) && !loading.has(v) && tries(v) < 2) start(v);
 };
 
 function cell(m, p, linked = true, opt = {}) {

@@ -80,9 +80,14 @@ img, video { display: block; width: 100%; height: 100%; object-fit: cover; }
 body.locked .bar { mix-blend-mode: normal; color: var(--fg); }
 
 /* ---------- media frame ---------- */
-.frame { position: relative; overflow: hidden; background: var(--ph); }
+.frame { position: relative; overflow: hidden; background: var(--ph); isolation: isolate; }
 .frame > img, .frame > video { position: absolute; inset: 0; opacity: 0; transition: opacity .8s var(--ease); }
 .frame > .ready { opacity: 1; }
+/* a clip waits behind its still and steps in front of it only while it runs smoothly */
+.frame > img { z-index: 1; }
+.frame > video { z-index: 0; opacity: 1; transition: none; }
+.frame > video.live { z-index: 2; animation: clip-in .7s var(--ease); }
+@keyframes clip-in { from { opacity: 0; } }
 
 /* ---------- wall: justified rows, edge to edge ---------- */
 .wall { display: flex; flex-direction: column; gap: var(--seam); padding: var(--seam); }
