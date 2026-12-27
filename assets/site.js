@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=38';
-import { FONTS } from './shell.js?v=38';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=39';
+import { FONTS } from './shell.js?v=39';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -45,23 +45,23 @@ const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries)
 function frame(m, { observe = true } = {}) {
   const f = document.createElement('div');
   f.className = 'frame';
+  // the still is always there; a video plays on top of it. If the video layer ends a hair short of
+  // the frame (iPhones), the same picture shows through instead of a line of background
+  const img = new Image();
+  img.decoding = 'async'; img.loading = 'lazy'; img.alt = '';
+  img.onload = () => img.classList.add('ready');
+  img.src = posterOf(m);
+  if (img.complete) img.classList.add('ready');
+  if (posterOf(m)) f.append(img);
   if (m.type === 'video' && !REDUCED) {
     const v = document.createElement('video');
     v.muted = true; v.loop = true; v.playsInline = true;
     v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
     v.preload = 'none';
-    if (m.poster) v.poster = src(m.poster);
     v.dataset.src = src(m.src);
     v.classList.add('ready');
     if (observe && io) io.observe(v);
     f.append(v);
-  } else {
-    const img = new Image();
-    img.decoding = 'async'; img.loading = 'lazy'; img.alt = '';
-    img.onload = () => img.classList.add('ready');
-    img.src = posterOf(m);
-    if (img.complete) img.classList.add('ready');
-    f.append(img);
   }
   return f;
 }
@@ -82,7 +82,7 @@ function cell(m, p, linked = true, opt = {}) {
   const f = frame(m);
   // crop chosen in Studio (homepage only): show just that part of the shot
   const rect = cropRect(opt, m.ratio || 16 / 9);
-  if (rect) applyCrop(f.firstElementChild, rect);
+  if (rect) for (const media of f.children) applyCrop(media, rect);
   el.append(f);
   if (linked) el.append(h(`<span class="label"><span>${esc(p.title)}</span></span>`));
   // no size = automatic (desktop treats it as M; phones pick full width or half by shape)

@@ -202,24 +202,56 @@ export function packMirror(items, { W, seam }, canvas = false) {
   return { height: g.height * s, boxes: g.boxes.map((b) => ({ ...b, x: b.x * s, y: b.y * s, w: b.w * s, h: b.h * s })) };
 }
 
+// Whole-pixel edges in which neighbours share one and the same edge: no gap and no overlap.
+// Photo proportions make edges miss each other by a hair; the upper (or left) tile is then made
+// those few pixels taller or shorter (wider or narrower) so that it ends where the next one starts.
+function seal(boxes, seam, k, width) {
+  const gap = Math.round(seam * k), tol = Math.max(2, width * 0.01);
+  const e = boxes.map((b) => ({
+    l: Math.round((b.x + seam) * k), t: Math.round((b.y + seam) * k),
+    r: Math.round((b.x + b.w + seam) * k), b: Math.round((b.y + b.h + seam) * k),
+  }));
+  const meet = (start, end, from, to) => {
+    const beside = (p, q) => Math.min(p[to], q[to]) - Math.max(p[from], q[from]) > tol;
+    // edges that meet, directly or through a common neighbour, become one line
+    const line = new Map(); // edge (tile index + side) → the group of edges it belongs to
+    const join = (a, b) => {
+      const ga = line.get(a) || [a], gb = line.get(b) || [b];
+      if (ga === gb) return;
+      const g = [...ga, ...gb];
+      g.forEach((x) => line.set(x, g));
+    };
+    e.forEach((p, i) => e.forEach((q, j) => {
+      if (i !== j && q[start] > p[start] + tol && beside(p, q) && Math.abs(q[start] - gap - p[end]) <= tol) join(`${i} end`, `${j} start`);
+    }));
+    for (const g of new Set(line.values())) {
+      const at = Math.min(...g.filter((x) => x.endsWith('start')).map((x) => e[parseInt(x, 10)][start]));
+      for (const x of g) { const q = e[parseInt(x, 10)]; if (x.endsWith('start')) q[start] = at; else q[end] = at - gap; }
+    }
+  };
+  meet('l', 'r', 't', 'b');
+  meet('t', 'b', 'l', 'r');
+  return e;
+}
+
 // Places a packGrid result. pad = gap around the wall; k scales everything (Studio preview).
 export function renderGrid(el, grid, seam, k = 1) {
   el.style.position = 'relative';
   el.style.display = 'block';
   el.style.padding = '0';
-  el.style.height = `${(grid.height + seam * 2) * k}px`;
   const keep = new Set(grid.boxes.map((b) => b.item.el));
   [...el.children].forEach((n) => { if (!keep.has(n)) n.remove(); });
-  for (const b of grid.boxes) {
+  const edges = seal(grid.boxes, seam, k, el.clientWidth);
+  el.style.height = `${Math.max(0, ...edges.map((q) => q.b)) + Math.round(seam * k)}px`;
+  for (const [i, b] of grid.boxes.entries()) {
     const s = b.item.el.style;
     s.position = 'absolute';
     s.flex = '';
-    // whole pixels, so neighbours meet exactly (no hairlines from half-pixel edges)
-    const l = Math.round((b.x + seam) * k), t = Math.round((b.y + seam) * k);
+    const { l, t, r, b: bottom } = edges[i];
     s.left = `${l}px`;
     s.top = `${t}px`;
-    s.width = `${Math.round((b.x + b.w + seam) * k) - l}px`;
-    s.height = `${Math.round((b.y + b.h + seam) * k) - t}px`;
+    s.width = `${r - l}px`;
+    s.height = `${bottom - t}px`;
     if (b.item.el.parentNode !== el) el.append(b.item.el);
   }
 }
