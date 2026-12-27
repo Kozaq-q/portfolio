@@ -1,9 +1,9 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=57';
-import { openSlim } from './slim.js?v=57';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=57';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=58';
+import { openSlim } from './slim.js?v=58';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=58';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -330,12 +330,27 @@ async function tinyOf(m) {
   img.src = mediaUrl(m.type === 'video' ? m.poster : m.src);
   await img.decode();
   const c = document.createElement('canvas');
-  c.width = 24; c.height = Math.max(1, Math.round((24 * img.naturalHeight) / img.naturalWidth));
+  c.width = 64; c.height = Math.max(1, Math.round((64 * img.naturalHeight) / img.naturalWidth));
   const x = c.getContext('2d');
   x.imageSmoothingQuality = 'high';
   x.drawImage(img, 0, 0, c.width, c.height);
-  const webp = c.toDataURL('image/webp', 0.6);
-  return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/jpeg', 0.6);
+  const webp = c.toDataURL('image/webp', 0.5);
+  return webp.startsWith('data:image/webp') ? slimWebp(webp) : c.toDataURL('image/jpeg', 0.5);
+}
+// browsers wrap a small WebP in a colour profile bigger than the picture itself: keep the picture
+function slimWebp(url) {
+  const b = Uint8Array.from(atob(url.split(',')[1]), (ch) => ch.charCodeAt(0)), v = new DataView(b.buffer);
+  for (let i = 12; i + 8 <= b.length;) {
+    const id = String.fromCharCode(...b.subarray(i, i + 4)), n = v.getUint32(i + 4, true), end = i + 8 + n + (n & 1);
+    if (id === 'VP8 ') {
+      const out = new Uint8Array(12 + end - i);
+      out.set(b.subarray(0, 12)); out.set(b.subarray(i, end), 12);
+      new DataView(out.buffer).setUint32(4, out.length - 8, true);
+      return `data:image/webp;base64,${btoa(String.fromCharCode(...out))}`;
+    }
+    i = end;
+  }
+  return url;
 }
 // adds what is missing, drops what is gone; returns the new file, or null when nothing changed
 async function tinyFile(old) {
