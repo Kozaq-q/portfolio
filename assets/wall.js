@@ -33,7 +33,7 @@ export function applyCrop(media, rect) {
   st.top = `${(-y / h) * 100}%`;
   st.width = `${100 / w}%`;
   st.height = `${100 / h}%`;
-  st.objectFit = 'fill';
+  st.objectFit = 'cover'; // the box already has the shot's proportions; never stretch it
   st.objectPosition = '';
 }
 
@@ -129,13 +129,10 @@ export function packCanvas(items, { W, seam, vw, vh }, fixed = null) {
 // the same size, hops over into that gap. Tiles never get bigger, smaller or cropped.
 export function compact(g, fixed, seam, W) {
   const TOL = 0.5;
-  // bottoms that differ by a hair (photo proportions) count as one line: the tile below lies flush
-  // on the higher one and covers those few pixels instead of leaving a thin stripe of background
-  const VT = W * 0.005;
   const placed = [];
   const f = fixed && g.boxes.find((b) => b.item === fixed);
   if (f) placed.push(f);
-  const clash = (x, y, b) => placed.filter((p) => p.x < x + b.w + seam - TOL && x < p.x + p.w + seam - TOL && p.y < y + b.h + seam - VT && y < p.y + p.h + seam - VT);
+  const clash = (x, y, b) => placed.filter((p) => p.x < x + b.w + seam - TOL && x < p.x + p.w + seam - TOL && p.y < y + b.h + seam - TOL && y < p.y + p.h + seam - TOL);
   const rise = (x, b) => {
     let y = 0;
     for (let n = 0; n < 400; n++) {
@@ -143,9 +140,7 @@ export function compact(g, fixed, seam, W) {
       if (!hit.length) break;
       y = Math.max(...hit.map((p) => p.y + p.h + seam));
     }
-    // rest on the highest of the bottoms just under it, when the others are only a hair lower
-    const under = placed.filter((p) => p.x < x + b.w - TOL && x < p.x + p.w - TOL && Math.abs(p.y + p.h + seam - y) < VT);
-    return under.length ? Math.min(...under.map((p) => p.y + p.h + seam)) : y;
+    return y;
   };
   for (const b of g.boxes.filter((q) => q !== f).sort((a, c) => a.y - c.y || a.x - c.x)) {
     let y = rise(b.x, b), x = b.x;
@@ -202,35 +197,67 @@ export function packMirror(items, { W, seam }, canvas = false) {
   return { height: g.height * s, boxes: g.boxes.map((b) => ({ ...b, x: b.x * s, y: b.y * s, w: b.w * s, h: b.h * s })) };
 }
 
-// Whole-pixel edges in which neighbours share one and the same edge: no gap and no overlap.
-// Photo proportions make edges miss each other by a hair; the upper (or left) tile is then made
-// those few pixels taller or shorter (wider or narrower) so that it ends where the next one starts.
+// Whole-pixel edges with two guarantees: tiles never overlap, and no thin stripe of background is
+// left between them. Photo proportions make edges miss each other by a hair; the upper (or left)
+// tile then grows those few pixels, and only into free space. The picture inside is never stretched.
 function seal(boxes, seam, k, width) {
   const gap = Math.round(seam * k), tol = Math.max(2, width * 0.01);
   const e = boxes.map((b) => ({
     l: Math.round((b.x + seam) * k), t: Math.round((b.y + seam) * k),
     r: Math.round((b.x + b.w + seam) * k), b: Math.round((b.y + b.h + seam) * k),
   }));
-  const meet = (start, end, from, to) => {
-    const beside = (p, q) => Math.min(p[to], q[to]) - Math.max(p[from], q[from]) > tol;
-    // edges that meet, directly or through a common neighbour, become one line
-    const line = new Map(); // edge (tile index + side) → the group of edges it belongs to
+  const across = (p, q) => Math.min(p.r, q.r) - Math.max(p.l, q.l); // shared width (negative = apart)
+  const down = (p, q) => Math.min(p.b, q.b) - Math.max(p.t, q.t);   // shared height
+  // rounding can push two edges a pixel into each other: cut the upper / left one back
+  e.forEach((p, i) => e.forEach((q, j) => {
+    if (i >= j) return;
+    const x = across(p, q) + gap, y = down(p, q) + gap;
+    if (x <= 0 || y <= 0) return;
+    if (y <= x) { const [up, low] = p.t <= q.t ? [p, q] : [q, p]; up.b = low.t - gap; }
+    else { const [left, right] = p.l <= q.l ? [p, q] : [q, p]; left.r = right.l - gap; }
+  }));
+  // small steps: edges that meet along one line within a hair of each other become one straight
+  // line. Lower / right tiles only give way and upper / left ones fill up to them: no overlap
+  const straighten = (start, end, shared) => {
+    const group = new Map();
     const join = (a, b) => {
-      const ga = line.get(a) || [a], gb = line.get(b) || [b];
+      const ga = group.get(a) || [a], gb = group.get(b) || [b];
       if (ga === gb) return;
       const g = [...ga, ...gb];
-      g.forEach((x) => line.set(x, g));
+      g.forEach((x) => group.set(x, g));
     };
+    const n = e.length; // tile i's end is number i, its start is number n + i
     e.forEach((p, i) => e.forEach((q, j) => {
-      if (i !== j && q[start] > p[start] + tol && beside(p, q) && Math.abs(q[start] - gap - p[end]) <= tol) join(`${i} end`, `${j} start`);
+      const d = q[start] - gap - p[end];
+      if (i !== j && d >= 0 && d <= tol && shared(p, q) + gap > 0) join(i, n + j);
     }));
-    for (const g of new Set(line.values())) {
-      const at = Math.min(...g.filter((x) => x.endsWith('start')).map((x) => e[parseInt(x, 10)][start]));
-      for (const x of g) { const q = e[parseInt(x, 10)]; if (x.endsWith('start')) q[start] = at; else q[end] = at - gap; }
+    for (const g of new Set(group.values())) {
+      const starts = g.filter((x) => x >= n).map((x) => e[x - n][start]);
+      const line = Math.max(...starts);
+      if (line - Math.min(...starts) > tol) continue;
+      for (const x of g) if (x >= n) e[x - n][start] = line; else e[x][end] = line - gap;
     }
   };
-  meet('l', 'r', 't', 'b');
-  meet('t', 'b', 'l', 'r');
+  straighten('t', 'b', across);
+  straighten('l', 'r', down);
+  // close hairlines: reach the nearest neighbour (or the page edge) when it is only a hair away
+  for (const p of e) {
+    const next = Math.min(...e.filter((q) => q !== p && q.t >= p.b && across(p, q) + gap > 0).map((q) => q.t)) - gap;
+    if (next > p.b && next - p.b <= tol) p.b = next;
+  }
+  for (const p of e) {
+    const next = Math.min(width, ...e.filter((q) => q !== p && q.l >= p.r && down(p, q) + gap > 0).map((q) => q.l)) - gap;
+    if (next > p.r && next - p.r <= tol) p.r = next;
+  }
+  // where three tiles meet, one side may still be a pixel short: the lower / right one closes it
+  for (const p of e) {
+    const prev = Math.max(...e.filter((q) => q !== p && q.b <= p.t && across(p, q) + gap > 0).map((q) => q.b)) + gap;
+    if (prev < p.t && p.t - prev <= tol) p.t = prev;
+  }
+  for (const p of e) {
+    const prev = Math.max(0, ...e.filter((q) => q !== p && q.r <= p.l && down(p, q) + gap > 0).map((q) => q.r)) + gap;
+    if (prev < p.l && p.l - prev <= tol) p.l = prev;
+  }
   return e;
 }
 

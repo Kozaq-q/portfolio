@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=39';
-import { FONTS } from './shell.js?v=39';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=40';
+import { FONTS } from './shell.js?v=40';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
