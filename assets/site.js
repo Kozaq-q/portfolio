@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=58';
-import { FONTS } from './shell.js?v=58';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=63';
+import { FONTS } from './shell.js?v=63';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -137,7 +137,7 @@ function tidy() {
 }
 function play(v) {
   // if playing isn't allowed (e.g. Low Power Mode) the still simply stays
-  const go = () => { if (wanted.has(v)) v.play().catch(() => {}); };
+  const go = () => conduct();
   if (v.hasAttribute('src')) return go();
   // start from the moment of the still (Studio takes it half a second in)
   v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); }, { once: true });
@@ -152,6 +152,7 @@ function play(v) {
   v.src = here.get(v).url;
   v.load();
 }
+// near the screen: fetch it and get it ready
 function want(v, on) {
   if (on) {
     wanted.add(v);
@@ -166,6 +167,57 @@ const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries)
   for (const e of entries) want(e.target, e.isIntersecting);
 }, { rootMargin: '40% 0px' }) : null;
 
+/* Playing is a second matter. Every device can decode only so many clips at once; one too many and
+   ALL of them stutter. So only clips really on screen play, and the page keeps count of dropped
+   frames: when a device can't keep up, the least visible clip pauses on its frame, until it can. */
+const seen = new Map();      // clip → how much of the screen it takes (0 = not on screen)
+let most = Infinity;         // clips this device can play at once, as found out so far
+let calm = 0, trouble = 0, patience = 15; // patience: calm checks (2 s each) before trying one more
+try { most = Number(sessionStorage.getItem('most')) || Infinity; } catch {}
+const stage = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    const share = (e.intersectionRect.width * e.intersectionRect.height) / Math.max(1, innerWidth * innerHeight);
+    seen.set(e.target, e.intersectionRatio >= 0.15 || share >= 0.15 ? share : 0);
+  }
+  conduct();
+}, { threshold: [0, 0.15, 0.3, 0.5, 0.75, 1] }) : null;
+// (not while its tile is still fading in from the soft picture: that is work enough for the graphics)
+const canPlay = (v) => here.has(v) && v.readyState > 1 && !v.parentNode?.classList.contains('soft') && (v.dataset.asked ? wanted.has(v) : seen.get(v) > 0);
+// phones that refuse to play by themselves allow it after a touch
+addEventListener('pointerup', () => { let n = 0; for (const v of here.keys()) if (v.dataset.refused) { delete v.dataset.refused; n++; } if (n) conduct(); });
+let cue = 0;
+function conduct() {
+  const all = [...here.keys()].filter((v) => canPlay(v) && !v.dataset.refused).sort((a, b) => (b.dataset.asked ? 1 : 0) - (a.dataset.asked ? 1 : 0) || (seen.get(b) || 0) - (seen.get(a) || 0));
+  const now = new Set(all.slice(0, most));
+  for (const v of here.keys()) if (!now.has(v) && !v.paused) v.pause();
+  // start them one after another, the biggest first: starting all at once makes each of them stumble
+  const first = all.find((v) => now.has(v) && v.paused);
+  clearTimeout(cue);
+  if (!first) return;
+  first.play().catch((e) => { if (e.name === 'NotAllowedError') first.dataset.refused = '1'; }); // e.g. Low Power Mode: the still stays
+  cue = setTimeout(conduct, 180);
+}
+const before = new WeakMap();
+setInterval(() => {
+  if (document.hidden) return;
+  let late = 0, playing = 0;
+  for (const v of here.keys()) {
+    const q = v.getVideoPlaybackQuality?.(), old = before.get(v), at = performance.now();
+    before.set(v, v.paused ? null : { total: q?.totalVideoFrames || 0, dropped: q?.droppedVideoFrames || 0, time: v.currentTime, at });
+    if (v.paused || !old) continue;
+    playing++;
+    const total = (q?.totalVideoFrames || 0) - old.total, lost = (q?.droppedVideoFrames || 0) - old.dropped;
+    // the second sign, for browsers that don't count: the clip advances slower than the clock
+    const moved = v.currentTime - old.time, pace = moved > 0 ? moved / ((at - old.at) / 1000) : 1; // < 0: it looped
+    if ((total >= 10 && lost / total > 0.12) || pace < 0.8) late++;
+  }
+  // one clip hiccuping is chance; a good part of them at once is a device out of breath
+  if (late && late >= playing / 3) { calm = 0; trouble++; } else { trouble = 0; calm++; }
+  if (trouble >= 2 && playing > 1) { most = playing - 1; trouble = 0; patience = Math.min(240, patience * 2); save(); conduct(); }
+  else if (calm >= patience && most < Infinity) { most++; calm = 0; save(); conduct(); }
+}, 2000);
+const save = () => { try { sessionStorage.setItem('most', most); } catch {} };
+
 /* ---------- stills: the ones on screen load first, before any clip, and try again if they fail */
 let TINY = {};
 const pending = new Set(); // stills on their way
@@ -179,10 +231,10 @@ function still(img, url) {
   img.onload = () => {
     img.classList.add('ready'); settle();
     // once the still has faded in, the soft layer under it is only a burden for the graphics
-    setTimeout(() => { const f = img.parentNode; f?.classList.remove('soft'); f?.querySelectorAll('.tiny').forEach((t) => t.remove()); }, 1800);
+    setTimeout(() => { const f = img.parentNode; f?.classList.remove('soft'); f?.querySelectorAll('.tiny').forEach((t) => t.remove()); conduct(); }, 1500);
   };
   img.onerror = () => {
-    if (++failed > 4) return settle();
+    if (++failed > 4) { img.parentNode?.classList.remove('soft'); conduct(); return settle(); }
     setTimeout(() => { img.src = `${url}${url.includes('?') ? '&' : '?'}again=${failed}`; }, 700 * failed);
   };
   img.fetchNow = () => { pending.add(img); setTimeout(settle, 8000); img.src = url; };
@@ -211,7 +263,7 @@ function frame(m, { observe = true } = {}) {
     v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
     v.preload = 'none';
     v.dataset.src = src(m.src);
-    if (observe && io) io.observe(v);
+    if (observe && io) { io.observe(v); stage.observe(v); }
     f.append(v);
   }
   return f;
@@ -219,6 +271,7 @@ function frame(m, { observe = true } = {}) {
 const playIn = (f, on) => {
   const v = f.querySelector('video');
   if (!v) return;
+  if (on) v.dataset.asked = '1'; else delete v.dataset.asked;
   want(v, on);
   // a preview someone asked for doesn't queue behind the clips on the page
   if (on && !stills && !here.has(v) && !loading.has(v) && tries(v) < 2) start(v);
