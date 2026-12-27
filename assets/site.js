@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=63';
-import { FONTS } from './shell.js?v=63';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=68';
+import { FONTS } from './shell.js?v=68';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -218,26 +218,95 @@ setInterval(() => {
 }, 2000);
 const save = () => { try { sessionStorage.setItem('most', most); } catch {} };
 
+/* ---------- the soft picture shown until the still arrives ----------
+   Blur and grain are painted into one canvas, off screen, and only the finished picture is shown.
+   (As layers of CSS they appeared one after another, and kept the graphics busy.) */
+let grain = null, haze = null;
+function noise(w, h, spread, fine) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d'), d = x.createImageData(w, h);
+  const r = Float32Array.from({ length: w * h }, () => (Math.random() + Math.random() + Math.random() - 1.5) * spread);
+  // fine: take away what a speck shares with its neighbours, so specks never gather into blotches
+  const at = (px, py) => r[((py + h) % h) * w + ((px + w) % w)];
+  for (let py = 0, i = 0; py < h; py++) for (let px = 0; px < w; px++, i += 4) {
+    let n = at(px, py);
+    if (fine) n -= 0.5 * ((at(px - 1, py) + at(px + 1, py) + at(px, py - 1) + at(px, py + 1)) / 5 + (at(px - 1, py - 1) + at(px + 1, py - 1) + at(px - 1, py + 1) + at(px + 1, py + 1)) / 20);
+    d.data[i] = d.data[i + 1] = d.data[i + 2] = 128 + n; d.data[i + 3] = 255;
+  }
+  x.putImageData(d, 0, 0);
+  return c;
+}
+function blur(d, w, h, sigma) { // gaussian, edges repeated so they don't darken
+  const r = Math.ceil(sigma * 2.5), k = [];
+  for (let i = -r; i <= r; i++) k.push(Math.exp(-(i * i) / (2 * sigma * sigma)));
+  const sum = k.reduce((a, b) => a + b), t = new Float32Array(d.length);
+  const pass = (from, to, n, m, step, line) => {
+    for (let l = 0; l < m; l++) for (let p = 0; p < n; p++) {
+      let R = 0, G = 0, B = 0;
+      for (let i = -r; i <= r; i++) {
+        const q = p + i, at = (l * line + (q < 0 ? 0 : q >= n ? n - 1 : q) * step) * 4, f = k[i + r];
+        R += from[at] * f; G += from[at + 1] * f; B += from[at + 2] * f;
+      }
+      const o = (l * line + p * step) * 4;
+      to[o] = R / sum; to[o + 1] = G / sum; to[o + 2] = B / sum;
+    }
+  };
+  pass(d, t, w, h, 1, w);
+  pass(t, d, h, w, w, 1);
+}
+async function soften(img, tiny) {
+  const f = img.parentNode, t = new Image();
+  t.src = tiny;
+  try { await t.decode(); } catch { return; }
+  const box = f?.getBoundingClientRect();
+  if (!box?.width || img.classList.contains('ready')) return; // the still was quicker
+  const [cx, cy, cw, ch] = f.crop || [0, 0, 1, 1];
+  // enlarge a little, blur there, then enlarge to the size of the tile
+  const w = 128, h = Math.max(8, Math.round((w * box.height) / box.width));
+  const a = document.createElement('canvas'); a.width = w; a.height = h;
+  const x = a.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(t, cx * t.naturalWidth, cy * t.naturalHeight, cw * t.naturalWidth, ch * t.naturalHeight, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h);
+  blur(d.data, w, h, 1.35);
+  x.putImageData(d, 0, 0);
+  const out = document.createElement('canvas'), dpr = Math.min(1.8, devicePixelRatio || 1); // a speck of grain is about half a CSS pixel, on every screen
+  out.width = Math.round(Math.min(2600, box.width * dpr)); out.height = Math.round((out.width * box.height) / box.width);
+  const o = out.getContext('2d');
+  o.imageSmoothingQuality = 'high';
+  o.drawImage(a, 0, 0, out.width, out.height);
+  grain ||= noise(256, 256, 210, true);
+  haze ||= noise(7, 5, 150);
+  o.globalCompositeOperation = 'overlay';
+  o.globalAlpha = 0.09;
+  o.drawImage(haze, 0, 0, out.width, out.height);
+  o.globalAlpha = 0.165;
+  o.fillStyle = o.createPattern(grain, 'repeat');
+  o.fillRect(0, 0, out.width, out.height);
+  out.className = 'soft';
+  if (!img.classList.contains('ready')) f.prepend(out);
+}
+
 /* ---------- stills: the ones on screen load first, before any clip, and try again if they fail */
 let TINY = {};
 const pending = new Set(); // stills on their way
 const near = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
   for (const e of entries) if (e.isIntersecting) { near.unobserve(e.target); e.target.fetchNow(); }
 }, { rootMargin: '100% 0px' }) : null;
-function still(img, url) {
+function still(img, url, tiny) {
   let failed = 0;
   const settle = () => { pending.delete(img); if (!pending.size) next(); };
   img.fetchPriority = 'high';
   img.onload = () => {
     img.classList.add('ready'); settle();
     // once the still has faded in, the soft layer under it is only a burden for the graphics
-    setTimeout(() => { const f = img.parentNode; f?.classList.remove('soft'); f?.querySelectorAll('.tiny').forEach((t) => t.remove()); conduct(); }, 1500);
+    setTimeout(() => { const f = img.parentNode; f?.classList.remove('soft'); f?.querySelector('canvas.soft')?.remove(); conduct(); }, 1500);
   };
   img.onerror = () => {
     if (++failed > 4) { img.parentNode?.classList.remove('soft'); conduct(); return settle(); }
     setTimeout(() => { img.src = `${url}${url.includes('?') ? '&' : '?'}again=${failed}`; }, 700 * failed);
   };
-  img.fetchNow = () => { pending.add(img); setTimeout(settle, 8000); img.src = url; };
+  img.fetchNow = () => { pending.add(img); setTimeout(settle, 8000); img.src = url; if (tiny) soften(img, tiny); };
   if (near) near.observe(img); else img.fetchNow();
 }
 
@@ -246,17 +315,10 @@ function frame(m, { observe = true } = {}) {
   f.className = 'frame';
   // the still is always there; a video plays on top of it. If the video layer ends a hair short of
   // the frame (iPhones), the same picture shows through instead of a line of background
-  if (TINY[m.id]) { // a thumbnail of a few pixels that came with the page: never an empty tile
-    for (const name of ['tiny under', 'tiny']) {
-      const t = new Image();
-      t.className = name; t.alt = ''; t.src = TINY[m.id];
-      f.append(t);
-    }
-    f.classList.add('soft');
-  }
+  if (TINY[m.id]) f.classList.add('soft'); // painted by soften() when the tile comes near the screen
   const img = new Image();
   img.alt = '';
-  if (posterOf(m)) { f.append(img); still(img, posterOf(m)); }
+  if (posterOf(m)) { f.append(img); still(img, posterOf(m), TINY[m.id]); }
   if (m.type === 'video' && !REDUCED) {
     const v = document.createElement('video');
     v.muted = true; v.loop = true; v.playsInline = true;
@@ -289,6 +351,7 @@ function cell(m, p, linked = true, opt = {}) {
   // crop chosen in Studio (homepage only): show just that part of the shot
   const rect = cropRect(opt, m.ratio || 16 / 9);
   if (rect) for (const media of f.children) applyCrop(media, rect);
+  f.crop = rect;
   el.append(f);
   if (linked) el.append(h(`<span class="label"><span>${esc(p.title)}</span></span>`));
   // no size = automatic (desktop treats it as M; phones pick full width or half by shape)
