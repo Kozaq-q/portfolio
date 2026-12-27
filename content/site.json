@@ -153,12 +153,12 @@
         {
           "id": "mwqt6x3k81qz",
           "type": "video",
-          "src": "r2:media/gooddog/my69flyej8l0-udb3-portfolio-light.mp4",
+          "src": "r2:media/gooddog/my69ngvslwhz-udb3-portfolio-light.mp4",
           "poster": "media/gooddog/mwqt6wwr168r-udb3-portfolio-poster.webp",
           "ratio": 1.3724,
           "orig": "r2:media/gooddog/mwqt6wwr168r-udb3-portfolio.mov",
           "light": {
-            "keep": 77,
+            "keep": 70,
             "side": 0
           }
         },
@@ -307,9 +307,14 @@
         {
           "id": "mwusen5h68n3",
           "type": "video",
-          "src": "r2:media/mania/mwusemyk7r7a-mania1-portfolio.mov",
+          "src": "r2:media/mania/my69j72uo6hq-mania1-portfolio-light.mp4",
           "poster": "media/mania/mwusemyk7r7a-mania1-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/mania/mwusemyk7r7a-mania1-portfolio.mov",
+          "light": {
+            "keep": 77,
+            "side": 0
+          }
         },
         {
           "id": "mwuseu46lx7x",
@@ -321,23 +326,38 @@
         {
           "id": "mwuseubgbwmp",
           "type": "video",
-          "src": "r2:media/mania/mwuseu46h1hf-mania3-portfolio.mov",
+          "src": "r2:media/mania/my69jl91bavz-mania3-portfolio-light.mp4",
           "poster": "media/mania/mwuseu46h1hf-mania3-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/mania/mwuseu46h1hf-mania3-portfolio.mov",
+          "light": {
+            "keep": 79,
+            "side": 0
+          }
         },
         {
           "id": "mwuseug9b1o7",
           "type": "video",
-          "src": "r2:media/mania/mwuseubhnwxl-mania4-portfolio.mov",
+          "src": "r2:media/mania/my69iu04xrop-mania4-portfolio-light.mp4",
           "poster": "media/mania/mwuseubhnwxl-mania4-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/mania/mwuseubhnwxl-mania4-portfolio.mov",
+          "light": {
+            "keep": 61,
+            "side": 0
+          }
         },
         {
           "id": "mwuseumh7v9t",
           "type": "video",
-          "src": "r2:media/mania/mwuseug9ne5m-mania5-portfolio.mov",
+          "src": "r2:media/mania/my69ke4enedz-mania5-portfolio-light.mp4",
           "poster": "media/mania/mwuseug9ne5m-mania5-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/mania/mwuseug9ne5m-mania5-portfolio.mov",
+          "light": {
+            "keep": 83,
+            "side": 0
+          }
         },
         {
           "id": "mwuseusgfkzj",
@@ -370,9 +390,14 @@
         {
           "id": "mwusufqa09dn",
           "type": "video",
-          "src": "r2:media/sonny-boy/mwusufkawuat-sonnyboy6-portfolio.mov",
+          "src": "r2:media/sonny-boy/my69kv6r18iu-sonnyboy6-portfolio-light.mp4",
           "poster": "media/sonny-boy/mwusufkawuat-sonnyboy6-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/sonny-boy/mwusufkawuat-sonnyboy6-portfolio.mov",
+          "light": {
+            "keep": 85,
+            "side": 0
+          }
         },
         {
           "id": "mwusuld2i0sm",
@@ -397,23 +422,38 @@
         {
           "id": "mwusulv0j8ul",
           "type": "video",
-          "src": "r2:media/sonny-boy/mwusulp2u2dw-sonnyboy3-portfolio.mov",
+          "src": "r2:media/sonny-boy/my69l3lzie99-sonnyboy3-portfolio-light.mp4",
           "poster": "media/sonny-boy/mwusulp2u2dw-sonnyboy3-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/sonny-boy/mwusulp2u2dw-sonnyboy3-portfolio.mov",
+          "light": {
+            "keep": 85,
+            "side": 0
+          }
         },
         {
           "id": "mwusum1e6ow4",
           "type": "video",
-          "src": "r2:media/sonny-boy/mwusulv0n8f4-sonnyboy4-portfolio.mov",
+          "src": "r2:media/sonny-boy/my69m1ntejrj-sonnyboy4-portfolio-light.mp4",
           "poster": "media/sonny-boy/mwusulv0n8f4-sonnyboy4-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/sonny-boy/mwusulv0n8f4-sonnyboy4-portfolio.mov",
+          "light": {
+            "keep": 85,
+            "side": 0
+          }
         },
         {
           "id": "mwusum7272m9",
           "type": "video",
-          "src": "r2:media/sonny-boy/mwusum1fewso-sonnyboy5-portfolio.mov",
+          "src": "r2:media/sonny-boy/my69lsqwizwv-sonnyboy5-portfolio-light.mp4",
           "poster": "media/sonny-boy/mwusum1fewso-sonnyboy5-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/sonny-boy/mwusum1fewso-sonnyboy5-portfolio.mov",
+          "light": {
+            "keep": 70,
+            "side": 0
+          }
         }
       ]
     },
@@ -439,9 +479,14 @@
         {
           "id": "mwut2l2bnlg8",
           "type": "video",
-          "src": "r2:media/chocolate/mwut2kuo0b7o-czekolada5-portfolio.mov",
+          "src": "r2:media/chocolate/my69mnnycudi-czekolada5-portfolio-light.mp4",
           "poster": "media/chocolate/mwut2kuo0b7o-czekolada5-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/chocolate/mwut2kuo0b7o-czekolada5-portfolio.mov",
+          "light": {
+            "keep": 85,
+            "side": 0
+          }
         },
         {
           "id": "mwut2q0qu4ur",
