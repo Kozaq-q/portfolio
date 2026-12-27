@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=54';
-import { FONTS } from './shell.js?v=54';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=57';
+import { FONTS } from './shell.js?v=57';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -176,7 +176,11 @@ function still(img, url) {
   let failed = 0;
   const settle = () => { pending.delete(img); if (!pending.size) next(); };
   img.fetchPriority = 'high';
-  img.onload = () => { img.classList.add('ready'); settle(); };
+  img.onload = () => {
+    img.classList.add('ready'); settle();
+    // once the still has faded in, the soft layer under it is only a burden for the graphics
+    setTimeout(() => { const f = img.parentNode; f?.classList.remove('soft'); f?.querySelector('.tiny')?.remove(); }, 1800);
+  };
   img.onerror = () => {
     if (++failed > 4) return settle();
     setTimeout(() => { img.src = `${url}${url.includes('?') ? '&' : '?'}again=${failed}`; }, 700 * failed);
@@ -194,6 +198,7 @@ function frame(m, { observe = true } = {}) {
     const t = new Image();
     t.className = 'tiny'; t.alt = ''; t.src = TINY[m.id];
     f.append(t);
+    f.classList.add('soft');
   }
   const img = new Image();
   img.alt = '';

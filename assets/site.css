@@ -85,7 +85,16 @@ body.locked .bar { mix-blend-mode: normal; color: var(--fg); }
 .frame > .ready { opacity: 1; }
 /* a clip waits behind its still and steps in front of it only while it runs smoothly */
 .frame > img { z-index: 1; }
-.frame > .tiny { z-index: 0; opacity: 1; transition: none; }
+.frame > img { transition-duration: 1.4s; }
+/* before the still arrives: the shot far out of focus, slightly faded, under dirty film grain */
+.frame > .tiny { z-index: 0; opacity: 1; transition: none; transform: scale(1.22); filter: blur(clamp(9px, 1.5vw, 24px)) saturate(.85) contrast(1.06); }
+.frame.soft::after { /* grain and slightly uneven exposure, blended in so blacks stay black */
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; mix-blend-mode: overlay; opacity: .62;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320'%3E%3Cfilter id='g' color-interpolation-filters='sRGB' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' seed='4' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1.7 0 0 0 -.35 1.7 0 0 0 -.35 1.7 0 0 0 -.35 0 0 0 0 .6'/%3E%3C/filter%3E%3Crect width='320' height='320' filter='url(%23g)'/%3E%3C/svg%3E") 0 0 / 320px,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='900'%3E%3Cfilter id='d' color-interpolation-filters='sRGB' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0035' numOctaves='2' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1.4 0 0 0 -.24 1.4 0 0 0 -.24 1.4 0 0 0 -.24 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='1200' height='900' filter='url(%23d)'/%3E%3C/svg%3E") 0 0 / 1200px 900px;
+}
+@media (max-width: 860px) { .frame.soft::after { background-size: 180px, 900px 675px; } } /* finer grain on phones */
 .frame > video { z-index: 0; opacity: 1; transition: none; }
 .frame > video.live { z-index: 2; animation: clip-in .7s var(--ease); }
 @keyframes clip-in { from { opacity: 0; } }
