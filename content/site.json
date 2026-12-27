@@ -779,19 +779,10 @@
         3.06509
       ],
       "crop": [
-        0.1305,
+        0.1292,
         0,
-        0.7555,
+        0.7568,
         1
-      ]
-    },
-    {
-      "p": "fromtheshore",
-      "m": "mwqjvy1923ti",
-      "w": 31,
-      "pos": [
-        0.69,
-        3.33547
       ]
     },
     {
@@ -1014,10 +1005,6 @@
     {
       "p": "pipsquick",
       "m": "mwquardrlrke"
-    },
-    {
-      "p": "fromtheshore",
-      "m": "mwqjvy1923ti"
     },
     {
       "p": "pipsquick",
