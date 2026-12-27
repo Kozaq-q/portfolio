@@ -46,9 +46,14 @@
         {
           "id": "mwqj61flt1vj",
           "type": "video",
-          "src": "r2:media/project/mwqj619jrh9t-profundum1-portfolio.mov",
+          "src": "r2:media/profundum/my69740mrqxh-profundum1-portfolio-light.mp4",
           "poster": "media/project/mwqj619jrh9t-profundum1-portfolio-poster.webp",
-          "ratio": 1.7778
+          "ratio": 1.7778,
+          "orig": "r2:media/project/mwqj619jrh9t-profundum1-portfolio.mov",
+          "light": {
+            "keep": 64,
+            "side": 0
+          }
         },
         {
           "id": "mwqj65mtz2cf",
