@@ -141,16 +141,26 @@
         {
           "id": "mwqt6wwrv0yg",
           "type": "video",
-          "src": "r2:media/gooddog/mwqt6vf17qxz-udb4-portfolio.mov",
+          "src": "r2:media/gooddog/my69e70651v7-udb4-portfolio-light.mp4",
           "poster": "media/gooddog/mwqt6vf17qxz-udb4-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/gooddog/mwqt6vf17qxz-udb4-portfolio.mov",
+          "light": {
+            "keep": 61,
+            "side": 0
+          }
         },
         {
           "id": "mwqt6x3k81qz",
           "type": "video",
-          "src": "r2:media/gooddog/mwqt6wwr168r-udb3-portfolio.mov",
+          "src": "r2:media/gooddog/my69flyej8l0-udb3-portfolio-light.mp4",
           "poster": "media/gooddog/mwqt6wwr168r-udb3-portfolio-poster.webp",
-          "ratio": 1.3724
+          "ratio": 1.3724,
+          "orig": "r2:media/gooddog/mwqt6wwr168r-udb3-portfolio.mov",
+          "light": {
+            "keep": 77,
+            "side": 0
+          }
         },
         {
           "id": "mwqt9rkvisjj",
@@ -246,9 +256,14 @@
         {
           "id": "mwqjvt4cdrs7",
           "type": "video",
-          "src": "r2:media/fromtheshore/mwqjvsz4iz2u-bracia1-portfolio.mov",
+          "src": "r2:media/fromtheshore/my69g9hyjh6p-bracia1-portfolio-light.mp4",
           "poster": "media/fromtheshore/mwqjvsz4iz2u-bracia1-portfolio-poster.webp",
-          "ratio": 1.8963
+          "ratio": 1.8963,
+          "orig": "r2:media/fromtheshore/mwqjvsz4iz2u-bracia1-portfolio.mov",
+          "light": {
+            "keep": 70,
+            "side": 0
+          }
         },
         {
           "id": "mwqjvxxa66qk",
