@@ -1,8 +1,9 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=45';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=45';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=48';
+import { openSlim } from './slim.js?v=48';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=48';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -16,6 +17,8 @@ const S = {
   baseSlugs: [],     // slugs at last publish (to remove stale pages)
   files: new Map(),  // path -> { blob, url, uploaded }
   removed: new Set(),// media paths to delete on publish
+  sizes: new Map(),  // path -> bytes (or a promise)
+  before: new Map(), // clip id -> path of its original, for clips made lighter before their first publish
   tab: 'projects',
   current: null,     // slug being edited
   busy: false,
@@ -270,6 +273,7 @@ function addFile(path, blob) {
 
 async function addMedia(p, fileList) {
   const files = [...fileList];
+  let heavy = 0;
   for (const [n, file] of files.entries()) {
     status(`Processing ${n + 1}/${files.length}…`);
     const base = `media/${p.slug}/${uid()}-${slugify(file.name.replace(/\.[^.]+$/, '')).slice(0, 40)}`;
@@ -281,13 +285,12 @@ async function addMedia(p, fileList) {
         if (p.journal) { S.site.home.push({ p: p.slug, m: id }); S.site.homePhone?.push({ p: p.slug, m: id }); }
       } else if (file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(file.name)) {
         const big = r2Ready();
-        const max = big ? 2048 : 95, warn = big ? 60 : 25;
+        const max = big ? 2048 : 95;
         if (file.size > max * 1048576) {
           toast(big ? `“${file.name}” is ${mb(file.size)} — the limit is 2 GB.`
             : `“${file.name}” is ${mb(file.size)} — the limit is 95 MB. Connect video storage in Settings to upload bigger files.`, 8000);
           continue;
         }
-        if (file.size > warn * 1048576 && !confirm(`“${file.name}” is ${mb(file.size)}.\n\nLoops on the page work best under ~15 MB (1920 px, H.264, 5–10 s, no audio). Heavy clips load slowly, especially on phones.\n\nUpload anyway?`)) continue;
         const vid = await processVideo(file);
         const ext = (file.name.match(/\.([a-z0-9]+)$/i)?.[1] || 'mp4').toLowerCase();
         p.media.push({
@@ -296,18 +299,76 @@ async function addMedia(p, fileList) {
           poster: addFile(`${base}-poster.${vid.poster.ext}`, vid.poster.blob),
           ratio: +vid.ratio.toFixed(4),
         });
+        if (file.size > HEAVY) heavy++;
       } else toast(`Skipped “${file.name}” — not an image or video.`);
     } catch (e) { toast(e.message, 6000); console.error(e); }
   }
   status();
   render();
+  if (heavy) toast(`${heavy === 1 ? 'This clip is' : `${heavy} clips are`} heavy and would load slowly. “Make lighter” under a clip shrinks it — compare before you publish.`, 9000);
 }
 
 function forgetMedia(m) {
-  for (const path of [m.src, m.poster].filter(Boolean)) {
+  const first = S.before.get(m.id); // the original of a lighter version goes too
+  S.before.delete(m.id);
+  for (const path of new Set([m.src, m.poster, m.orig, first].filter(Boolean))) {
     const f = S.files.get(path);
     if (f && !f.uploaded) { URL.revokeObjectURL(f.url); S.files.delete(path); } else S.removed.add(path);
   }
+}
+
+/* ---------- lighter clips ---------- */
+const HEAVY = 10 * 1048576;
+function sizeOf(path) {
+  const f = S.files.get(path);
+  if (f) return Promise.resolve(f.blob.size);
+  if (!S.sizes.has(path)) S.sizes.set(path, fetch(mediaUrl(path), { method: 'HEAD' }).then((r) => (r.ok ? Number(r.headers.get('content-length')) || 0 : 0), () => 0));
+  return S.sizes.get(path);
+}
+function fetchBlob(path) {
+  const f = S.files.get(path);
+  return (onProgress, job) => (f ? Promise.resolve(f.blob) : new Promise((ok, bad) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', mediaUrl(path));
+    x.responseType = 'blob';
+    x.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    x.onload = () => (x.status < 300 && x.response?.size ? ok(x.response) : bad(new Error(`The original could not be downloaded (${x.status}).`)));
+    x.onerror = () => bad(new Error('The original could not be downloaded. Check your internet connection.'));
+    job.cancel = () => x.abort();
+    x.send();
+  }));
+}
+// the file a clip had before it was made lighter (its own file, if it never was)
+const originalOf = (m) => m.orig || (S.files.has(S.before.get(m.id)) && S.before.get(m.id)) || m.src;
+function dropVersion(path) {
+  const f = S.files.get(path);
+  if (f) { URL.revokeObjectURL(f.url); S.files.delete(path); }
+  if (!f || f.uploaded) S.removed.add(path); // already in the storage: goes with the next publish
+}
+function makeLighter(p, m) {
+  const orig = originalOf(m), lighter = orig !== m.src;
+  const name = orig.split('/').pop().replace(/^[a-z0-9]+-/, '').replace(/\.[^.]+$/, '');
+  openSlim({
+    title: `${p.title} — ${name}`, url: mediaUrl(orig), size: sizeOf(orig), fetchBlob: fetchBlob(orig), inUse: lighter,
+    level: m.level ?? 2,
+    onUse: (blob, level) => {
+      // the original stays in the storage, so this can always be taken back
+      if (lighter) dropVersion(m.src);
+      else if (S.files.has(orig) && !S.files.get(orig).uploaded) S.before.set(m.id, orig);
+      else m.orig = orig;
+      m.src = addFile(`${orig.startsWith('r2:') ? 'r2:' : ''}media/${p.slug}/${uid()}-${name.replace(/-light$/, '').slice(0, 40)}-light.mp4`, blob);
+      m.level = level;
+      render();
+      toast('The lighter version is in place. Publish to put it on the site.', 5000);
+    },
+    onRestore: () => {
+      dropVersion(m.src);
+      m.src = orig;
+      delete m.orig; delete m.level; S.before.delete(m.id);
+      render();
+      toast('Back to the original.', 4000);
+    },
+  });
 }
 
 /* ---------- UI ---------- */
@@ -435,7 +496,7 @@ function editor(box, p) {
           ${p.media.map((m, i) => mediaCard(p, m, i)).join('')}
           <label class="drop"><input type="file" accept="image/*,.heic,.heif,video/mp4,video/webm,video/quicktime" multiple hidden>Add photos or clips<br>click or drop files</label>
         </div>
-        <p class="hint">Clips: MP4 (H.264), 5–10 s, no audio, ideally under 15 MB. Photos are resized automatically.</p>
+        <p class="hint"><span data-total></span>Clips: MP4 (H.264), 5–10 s. Light clips (under 10 MB) start much sooner, especially on phones — use “Make lighter” to shrink one and compare it with the original. Photos are resized automatically.</p>
       </div>
 
       <p><button class="btn danger" data-del>Delete project</button></p>
@@ -468,6 +529,13 @@ function editor(box, p) {
     S.site.home = S.site.home.filter((t) => !(t.p === p.slug && t.m === m.id));
     forgetMedia(m); render();
   }));
+  el.querySelectorAll('[data-lighter]').forEach((b) => (b.onclick = () => { const m = p.media.find((x) => x.id === b.dataset.lighter); if (m) makeLighter(p, m); }));
+  Promise.all([...el.querySelectorAll('[data-weight]')].map(async (w) => {
+    const n = await sizeOf(w.dataset.weight);
+    w.textContent = n ? mb(n) : 'size unknown';
+    w.classList.toggle('heavy', n > HEAVY);
+    return n;
+  })).then((all) => { const sum = all.reduce((a, n) => a + n, 0); if (sum) $('[data-total]', el).textContent = `All clips of this project: ${mb(sum)}. `; });
   el.querySelectorAll('[data-cover]').forEach((c) => (c.onchange = () => { if (c.checked) { p.cover = c.dataset.cover; render(); } }));
   el.querySelectorAll('[data-onhome]').forEach((c) => (c.onchange = () => {
     const id = c.dataset.onhome;
@@ -511,6 +579,7 @@ function mediaCard(p, m, i) {
         <button class="btn quiet" data-mright="${i}" ${i === p.media.length - 1 ? 'disabled' : ''} aria-label="Move later">→</button>
         <button class="btn quiet" data-mrm="${i}" aria-label="Remove">×</button></span>
       </div>
+      ${m.type === 'video' ? `<div class="lighter"><span class="weight" data-weight="${esc(m.src)}">…</span><button class="btn quiet" data-lighter="${esc(m.id)}">${originalOf(m) !== m.src ? 'Lighter version · change' : 'Make lighter'}</button></div>` : ''}
     </div>`;
 }
 
