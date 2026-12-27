@@ -86,8 +86,10 @@
           "name": "Paweł Kozak"
         }
       ],
-      "description": "PL Music Video Awards 2026 - Rock clip of the year",
-      "festivals": [],
+      "description": "",
+      "festivals": [
+        "PL Music Video Awards 2026 - Rock clip of the year"
+      ],
       "film": "https://vimeo.com/1129202706/7209890144?fl=tl&fe=ec&share=copy",
       "media": [
         {
@@ -249,7 +251,7 @@
           "name": "Paweł Kozak"
         }
       ],
-      "description": "",
+      "description": "Shot entirely in extended reality",
       "festivals": [],
       "film": "https://player.pl/filmy-online,3/od-brzegu,10923970",
       "media": [
@@ -472,7 +474,7 @@
           "name": "Paweł Kozak"
         }
       ],
-      "description": "",
+      "description": "Shot on Kodak 500t",
       "festivals": [],
       "film": "",
       "media": [
