@@ -1,10 +1,10 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=106';
-import { openSlim } from './slim.js?v=106';
-import { openTrim } from './trim.js?v=106';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect, within, outOf } from '../assets/wall.js?v=106';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=107';
+import { openSlim } from './slim.js?v=107';
+import { openTrim } from './trim.js?v=107';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect, within, outOf } from '../assets/wall.js?v=107';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -1471,6 +1471,9 @@ function viewSettings(wrap) {
 }
 
 /* ---------- start ---------- */
+// Looking around without a token shows hidden files and drafts, so it works only on this computer, for testing.
+const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+
 async function localSite() {
   const r = await fetch('../content/site.json', { cache: 'no-cache' });
   S.drafts = await fetch('../content/drafts.json', { cache: 'no-cache' }).then((x) => (x.ok ? x.json() : {})).then(tidyDrafts, () => tidyDrafts({}));
@@ -1507,7 +1510,7 @@ async function login(errorMsg) {
         <label><span>Access token</span><input name="token" type="password" autocomplete="off" required></label>
         <p class="hint">The token stays in this browser only. Use “Sign out” in Settings on shared computers.</p>
         ${errorMsg ? `<p class="status warn">${esc(errorMsg)}</p>` : ''}
-        <p style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary">Connect</button><button type="button" class="btn quiet" data-preview>Look around without connecting</button></p>
+        <p style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary">Connect</button>${LOCAL ? '<button type="button" class="btn quiet" data-preview>Look around without connecting</button>' : ''}</p>
       </form>
     </div>`);
   $('form', el).onsubmit = async (e) => {
@@ -1517,7 +1520,7 @@ async function login(errorMsg) {
     try { const site = await connect(); save(CFG_KEY, S.cfg); start(site, false); }
     catch (err) { S.cfg.token = ''; login(err.message); }
   };
-  $('[data-preview]', el).onclick = async () => start(await localSite(), true);
+  if (LOCAL) $('[data-preview]', el).onclick = async () => start(await localSite(), true);
   $('#app').replaceChildren(el);
 }
 

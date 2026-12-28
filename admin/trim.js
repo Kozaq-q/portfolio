@@ -1,6 +1,6 @@
 // "Shorten": keeps only a part of a clip. Always made from the original file, which stays in the
 // storage. When the part begins at a key frame the picture is copied as it is, without encoding.
-import { read, encode, cutPart } from './slim.js?v=106';
+import { read, encode, cutPart } from './slim.js?v=107';
 
 const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
