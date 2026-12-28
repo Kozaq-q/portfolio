@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=84';
-import { FONTS } from './shell.js?v=84';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=89';
+import { FONTS } from './shell.js?v=89';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -118,7 +118,7 @@ function next() {
   wanted.forEach(weigh);
   clearTimeout(soon);
   soon = setTimeout(() => {
-    if (pending.size) return; // stills first; the last one to arrive calls next() again
+    if (pending.size || covered) return; // stills first; the last one to arrive calls next() again
     const queue = [...wanted].filter((v) => !loading.has(v) && !here.has(v) && tries(v) < 2 && sizes.get(v) > 0);
     queue.sort((a, b) => tries(a) - tries(b) || sizes.get(a) - sizes.get(b));
     queue.slice(0, Math.max(0, lanes - loading.size)).forEach(start);
@@ -140,7 +140,7 @@ function tidy() {
 }
 function play(v) {
   // fetching is quiet, but opening a clip wakes the video decoder: not while the stills are sharpening
-  if (!v.dataset.asked && !v.hasAttribute('src')) { // one at a time: several at once cost frames
+  if (!v.hasAttribute('src')) { // one at a time: several at once cost frames
     if (v.dataset.inline) return;
     v.dataset.inline = '1';
     opening = Promise.all([opening, calmDown]).then(() => wait(220)).then(() => { delete v.dataset.inline; if (wanted.has(v) && here.has(v)) openClip(v); });
@@ -196,12 +196,14 @@ const stage = 'IntersectionObserver' in window ? new IntersectionObserver((entri
   conduct();
 }, { threshold: [0, 0.15, 0.3, 0.5, 0.75, 1] }) : null;
 // (not while its tile is still fading in from the soft picture: that is work enough for the graphics)
-const canPlay = (v) => here.has(v) && v.readyState > 1 && !v.parentNode?.classList.contains('soft') && (v.dataset.asked ? wanted.has(v) : seen.get(v) > 0);
+const canPlay = (v) => !covered && here.has(v) && v.readyState > 1 && !v.parentNode?.classList.contains('soft') && seen.get(v) > 0;
+let covered = false; // Projects or Contact is open on top of the page: its clips rest
+const cover = (on) => { covered = on; conduct(); if (!on) next(); };
 // phones that refuse to play by themselves allow it after a touch
 addEventListener('pointerup', () => { let n = 0; for (const v of here.keys()) if (v.dataset.refused) { delete v.dataset.refused; n++; } if (n) conduct(); });
 let cue = 0;
 function conduct() {
-  const all = [...here.keys()].filter((v) => canPlay(v) && !v.dataset.refused).sort((a, b) => (b.dataset.asked ? 1 : 0) - (a.dataset.asked ? 1 : 0) || (seen.get(b) || 0) - (seen.get(a) || 0));
+  const all = [...here.keys()].filter((v) => canPlay(v) && !v.dataset.refused).sort((a, b) => (seen.get(b) || 0) - (seen.get(a) || 0));
   const now = new Set(all.slice(0, most));
   for (const v of here.keys()) if (!now.has(v) && !v.paused) v.pause();
   // start them one after another, the biggest first: starting all at once makes each of them stumble
@@ -451,15 +453,6 @@ function frame(m, { observe = true } = {}) {
   }
   return f;
 }
-const playIn = (f, on) => {
-  const v = f.querySelector('video');
-  if (!v) return;
-  if (on) v.dataset.asked = '1'; else delete v.dataset.asked;
-  want(v, on);
-  // a preview someone asked for doesn't queue behind the clips on the page
-  if (on && !stills && !here.has(v) && !loading.has(v) && tries(v) < 2) start(v);
-};
-
 function cell(m, p, linked = true, opt = {}) {
   const el = document.createElement(linked ? 'a' : 'div');
   el.className = 'cell';
@@ -479,6 +472,118 @@ function cell(m, p, linked = true, opt = {}) {
   return { el, ratio: croppedRatio(rect, m.ratio || 16 / 9), size: opt.s || '', w: opt.w, br: !!opt.br, pos: opt.pos };
 }
 
+/* ---------- Projects: one window that shows the clip of the project you point at ----------
+   There is a single window. It glides from one project's proportions to the next while the new clip
+   fades in over the old one, and both always fill it. A clip that is ready in time comes in directly.
+   Only when it is late does its still stand in, and the clip then takes over from that very frame. */
+function previewWindow(box, projects) {
+  const MORPH = 700, PATIENCE = 420; // ms; MORPH as in .win in site.css
+  const canHover = matchMedia('(hover: hover)').matches;
+  const win = document.createElement('div');
+  win.className = 'win';
+  box.append(win);
+  let current = null, z = 0, isOpen = false, timer = 0, settle = 0;
+
+  const items = projects.map((p) => {
+    const m = p.cover ? coverOf(p) : p.media.find((x) => x.type === 'video') || p.media[0];
+    if (!m) return null;
+    const layer = document.createElement('div'); // holds the clip and, if needed, its still
+    win.append(layer);
+    return { m, ratio: m.ratio || 16 / 9, layer, clip: m.type === 'video' && !REDUCED, full: false };
+  });
+  // side by side with the list every shape covers about the same area, so wide and tall feel equally big
+  const fit = (r) => {
+    const W = box.clientWidth, H = box.clientHeight, area = W * Math.min(H, W / 1.85);
+    const w = Math.min(W, H * r, innerWidth > PHONE ? Math.sqrt(area * r) : W);
+    return [Math.round(w), Math.round(w / r)];
+  };
+  const size = (it) => { const [w, h] = fit(it.ratio); win.style.width = `${w}px`; win.style.height = `${h}px`; };
+  const after = (ms) => new Promise((r) => setTimeout(r, ms, 'late'));
+
+  const still = (it) => (it.still ||= new Promise((ok) => {
+    const img = new Image();
+    img.alt = '';
+    img.onload = () => img.decode().catch(() => {}).then(() => ok(img));
+    img.onerror = () => { it.still = null; ok(null); };
+    img.src = posterOf(it.m);
+  }));
+  const load = (it) => (it.loading ||= new Promise((ok) => {
+    const v = it.video = document.createElement('video');
+    v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
+    v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
+    // start from the moment of the still (Studio takes it half a second in)
+    v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); }, { once: true });
+    v.addEventListener('canplaythrough', () => ok(true), { once: true }); // enough of it to run without a stop
+    v.addEventListener('error', () => { it.clip = false; ok(false); }, { once: true });
+    v.src = src(it.m.src);
+    it.layer.append(v);
+  }));
+  // plays it; true once a picture is really on the screen
+  const play = async (it) => {
+    if (!await load(it) || current !== it || !isOpen) return false;
+    const v = it.video;
+    try { await v.play(); } catch (e) { if (e.name === 'NotAllowedError') it.clip = false; return false; } // Low Power Mode: the still
+    await Promise.race([new Promise((r) => (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(r) : v.addEventListener('timeupdate', r, { once: true }))), after(500)]);
+    return true;
+  };
+
+  // brings the project's layer in and lets the window glide to its shape
+  function enter(it) {
+    const fresh = !win.classList.contains('on'); // nothing to glide from: take the shape at once, then appear
+    if (fresh) { win.classList.add('still'); size(it); for (const o of items) if (o && o !== it) quiet(o); } else size(it);
+    if (it.full && !fresh) { for (const o of items) if (o && o !== it) o.layer.classList.remove('on'); } // going back: uncover it
+    else { it.layer.style.zIndex = ++z; it.layer.classList.add('on'); }
+    if (fresh) { it.full = true; void win.offsetWidth; win.classList.remove('still'); win.classList.add('on'); }
+    clearTimeout(settle);
+    settle = setTimeout(() => { it.full = true; for (const o of items) if (o && o !== it) quiet(o); ahead(); }, MORPH);
+  }
+  async function show(it) {
+    if (!it || it === current) return;
+    current = it;
+    const here = () => current === it && isOpen;
+    const playing = it.clip && !stills ? play(it) : Promise.resolve(false);
+    const first = await Promise.race([playing, after(PATIENCE)]);
+    if (!here()) return;
+    if (first === true) { it.video.classList.add('seen'); return enter(it); }
+    const img = await still(it);
+    if (!here()) return;
+    if (img && !it.video?.classList.contains('seen')) it.layer.prepend(img);
+    enter(it);
+    const shown = performance.now();
+    if (!await playing) return;
+    await after(Math.max(0, MORPH + 150 - (performance.now() - shown))); // let the window arrive first
+    if (!here()) return;
+    // it has been running behind the still: back to the still's frame, so nothing jumps
+    const v = it.video;
+    v.pause();
+    const back = new Promise((r) => v.addEventListener('seeked', r, { once: true }));
+    v.currentTime = Math.min(0.5, (v.duration || 1) / 3);
+    await Promise.race([back, after(600)]);
+    if (!here()) return;
+    v.classList.add('seen');
+    v.play().catch(() => {});
+  }
+  const quiet = (o) => { o.full = false; o.layer.classList.remove('on'); o.video?.pause(); };
+  // with a mouse, the others get ready quietly: their stills, then their clips one by one
+  const ahead = () => {
+    if (!canHover || !isOpen || stills) return;
+    items.forEach((o) => o && still(o));
+    const at = items.indexOf(current), next = items.map((_, i) => items[(at + i) % items.length]).find((o) => o?.clip && !o.loading);
+    if (next) load(next).then(ahead);
+  };
+  addEventListener('resize', () => { if (isOpen && current) { win.classList.add('still'); size(current); void win.offsetWidth; win.classList.remove('still'); } });
+  return {
+    show: (i) => { clearTimeout(timer); timer = setTimeout(() => isOpen && show(items[i]), 90); }, // not for every name the mouse flies over
+    open: () => { isOpen = true; show(items.find(Boolean)); }, // the first project (phones never hover)
+    close: () => {
+      isOpen = false; current = null;
+      clearTimeout(timer); clearTimeout(settle);
+      win.classList.remove('on');
+      for (const o of items) if (o) quiet(o);
+    },
+  };
+}
+
 /* ---------- header + overlays ---------- */
 function chrome(site) {
   const s = site.settings;
@@ -495,27 +600,15 @@ function chrome(site) {
   const index = h(`
     <div class="sheet index" hidden role="dialog" aria-label="Projects">
       <ol>${listed(site).map((p, i) => `
-        <li><a href="${projectUrl(p.slug)}" data-i="${i}">${esc(p.title)}<small>${esc(kind(p))}</small></a></li>`).join('')}
+        <li style="--i:${i}"><a href="${projectUrl(p.slug)}" data-i="${i}">${esc(p.title)}<small>${esc(kind(p))}</small></a></li>`).join('')}
       </ol>
       <div class="preview"></div>
     </div>`);
-  const preview = index.querySelector('.preview');
-  const previews = listed(site).map((p) => {
-    const m = p.cover ? coverOf(p) : p.media.find((x) => x.type === 'video') || p.media[0];
-    if (!m) return null;
-    const f = frame(m, { observe: false });
-    f.style.aspectRatio = m.ratio;
-    f.style.width = `min(100%, calc(var(--pv) * ${m.ratio}))`;
-    preview.append(f);
-    return f;
+  const win = previewWindow(index.querySelector('.preview'), listed(site));
+  index.querySelectorAll('li a').forEach((a) => {
+    a.addEventListener('mouseenter', () => win.show(+a.dataset.i));
+    a.addEventListener('focus', () => win.show(+a.dataset.i));
   });
-  let shown = null;
-  const show = (f) => {
-    if (shown && shown !== f) { shown.classList.remove('on'); playIn(shown, false); }
-    if (f) { f.classList.add('on'); playIn(f, true); }
-    shown = f;
-  };
-  index.querySelectorAll('li a').forEach((a) => a.addEventListener('mouseenter', () => show(previews[+a.dataset.i])));
 
   const bio = (s.bio || '').split(/\n{2,}/).filter(Boolean).map((t) => `<p>${esc(t).replace(/\n/g, '<br>')}</p>`).join('');
   const fp = s.filmpolski ? (/^https?:/.test(s.filmpolski) ? s.filmpolski : `https://${s.filmpolski.replace(/^\/+/, '')}`) : '';
@@ -548,8 +641,8 @@ function chrome(site) {
     for (const [k, el] of Object.entries(sheets)) el.hidden = k !== open;
     buttons.forEach((b) => (b.textContent = b.dataset.open === open ? 'Close' : b.dataset.open === 'index' ? 'Projects' : 'Contact'));
     document.body.classList.toggle('locked', !!open);
-    if (!open && shown) { shown.classList.remove('on'); playIn(shown, false); shown = null; }
-    if (open === 'index') show(previews.find(Boolean)); // start with the first project (phones never hover)
+    cover(!!open);
+    if (open === 'index') win.open(); else win.close();
   };
   buttons.forEach((b) => (b.onclick = () => set(b.dataset.open)));
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) set(open); });

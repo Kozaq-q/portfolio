@@ -191,21 +191,27 @@ a.cell:hover .label, a.cell:focus-visible .label { opacity: 1; transform: none; 
 .sheet.index { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; align-items: center; }
 .sheet.index[hidden] { display: none; }
 .sheet.index ol { list-style: none; margin: 0; padding: 0; }
-.sheet.index li + li { margin-top: .16em; }
-/* the type sits right after the last word, even when a long title wraps */
-.sheet.index li a { font-family: var(--display);
-  --fs: clamp(30px, 3.6vw, 60px);
-  display: block; text-wrap: balance;
-  font-size: var(--fs); line-height: 1.02; letter-spacing: calc(-.028em * var(--trk));
-  transition: color .3s var(--ease);
-}
-.sheet.index li a small { display: inline-block; position: relative; top: calc(var(--fs) * -.27); margin-left: calc(var(--fs) * .22); white-space: nowrap;
-  font-family: var(--font); font-size: 12px; line-height: 1; letter-spacing: 0; color: var(--mute); }
+.sheet.index li a { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .8em; padding: .34em 0;
+  font-size: 18px; line-height: 1.3; letter-spacing: -.005em; transition: color .3s var(--ease); }
+.sheet.index li a small { font-size: 12px; letter-spacing: 0; color: var(--mute); white-space: nowrap; }
+/* the names come up one after another, quietly */
+.sheet.index li { animation: rise .55s cubic-bezier(.3, 0, .2, 1) both; animation-delay: calc(var(--i) * 35ms + 60ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(7px); } }
 .sheet.index ol:hover a { color: var(--mute); }
 .sheet.index ol:hover a:hover { color: var(--fg); }
 .preview { position: relative; height: var(--pv); }
-.preview .frame { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: 100%; max-height: 100%; opacity: 0; transition: opacity .5s var(--ease); }
-.preview .frame.on { opacity: 1; }
+.preview { display: grid; place-items: center end; }
+/* one window for all projects: it glides between their proportions, the clips fade inside it */
+.win { position: relative; overflow: hidden; opacity: 0; transform: translateY(10px);
+  transition: width .7s cubic-bezier(.45, 0, .2, 1), height .7s cubic-bezier(.45, 0, .2, 1), opacity .45s cubic-bezier(.45, 0, .4, 1), transform .7s cubic-bezier(.3, 0, .2, 1); }
+.win.on { opacity: 1; transform: none; }
+.win.still { transition: none; }
+.win > div { position: absolute; inset: 0; opacity: 0; transition: opacity .55s cubic-bezier(.45, 0, .4, 1); }
+.win > .on { opacity: 1; }
+.win img, .win video { position: absolute; left: -1px; top: -1px; width: calc(100% + 2px); height: calc(100% + 2px); object-fit: cover; } /* 1px over the edge: some clips have a dark outline */
+.win video { opacity: 0; }
+.win video.seen { opacity: 1; }
+.win img + video { transition: opacity .8s cubic-bezier(.45, 0, .4, 1); }
 
 /* contact: small type, a lot of air, one portrait */
 .sheet.info .wrap {
