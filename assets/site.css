@@ -85,11 +85,14 @@ body.locked .bar { mix-blend-mode: normal; color: var(--fg); }
 .frame > .ready { opacity: 1; }
 /* a clip waits behind its still and steps in front of it only while it runs smoothly */
 .frame > img { z-index: 1; }
-.frame > img { transition-duration: 1.4s; }
+.frame > img { transition: opacity 1.2s cubic-bezier(.45, 0, .4, 1); }
+/* the page appears once its soft pictures are painted, all of it in one fade */
+#app > main { transition: opacity .6s cubic-bezier(.45, 0, .4, 1); }
+#app > main.arriving { opacity: 0; }
 /* before the still arrives: the shot softly out of focus with film grain, painted as one picture */
 .frame > .soft { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
 .frame > video { z-index: 0; opacity: 1; transition: none; }
-.frame > video.live { z-index: 2; animation: clip-in .7s var(--ease); }
+.frame > video.live { z-index: 2; animation: clip-in .9s cubic-bezier(.45, 0, .4, 1); }
 @keyframes clip-in { from { opacity: 0; } }
 
 /* ---------- wall: justified rows, edge to edge ---------- */

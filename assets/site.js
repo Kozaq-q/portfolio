@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=70';
-import { FONTS } from './shell.js?v=70';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=76';
+import { FONTS } from './shell.js?v=76';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -257,7 +257,8 @@ function blur(d, w, h, sigma) { // gaussian, edges repeated so they don't darken
   pass(d, t, w, h, 1, w);
   pass(t, d, h, w, w, 1);
 }
-async function soften(img, tiny) {
+const soften = (img, tiny) => (img.softened ||= paintSoft(img, tiny)); // once per tile
+async function paintSoft(img, tiny) {
   const f = img.parentNode, t = new Image();
   t.src = tiny;
   try { await t.decode(); } catch { return; }
@@ -296,20 +297,79 @@ const pending = new Set(); // stills on their way
 const near = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
   for (const e of entries) if (e.isIntersecting) { near.unobserve(e.target); e.target.fetchNow(); }
 }, { rootMargin: '100% 0px' }) : null;
+
+/* What a visitor sees is one calm sequence, and each step waits until the one before it is over:
+   the page fades in with its soft pictures already painted → the stills on screen sharpen together
+   → the clips come to life. */
+const FADE = 1200;            // ms from soft to sharp, same as in site.css
+const TOGETHER = 2500;        // ms the first stills wait for each other
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const nextFrame = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), wait(120)]);
+let open;                     // resolves when the page has faded in
+const opened = new Promise((r) => { open = r; });
+let first = null;             // stills of the first screen that are not here yet
+let together;
+const allFirst = new Promise((r) => { together = r; });
+
+// tiles further down are painted when the first screen has settled, or as soon as someone scrolls
+let settled;
+const calmDown = new Promise((r) => { settled = r; });
+
+async function arrive(main) {
+  const within = (screens) => [...main.querySelectorAll('.frame.soft > img')].filter((i) => {
+    const r = i.parentNode.getBoundingClientRect();
+    return r.width && r.top < innerHeight * screens && r.bottom > 0;
+  });
+  const seenNow = within(1);
+  first = new Set(seenNow);
+  if (!first.size) together();
+  allFirst.then(() => wait(FADE + 400)).then(settled);
+  addEventListener('scroll', settled, { once: true, passive: true });
+  await Promise.race([Promise.all(within(2.5).map((i) => soften(i, i.tiny))), wait(1500)]);
+  await nextFrame();
+  const shown = new Promise((r) => main.addEventListener('transitionend', (e) => { if (e.target === main) r(); }));
+  main.classList.remove('arriving');
+  await Promise.race([shown, wait(1500)]);
+  await wait(250); // a moment to see the soft picture
+  open();
+  setTimeout(together, TOGETHER);
+  await calmDown; // then the rest of the page, one tile at a time, so that no scroll is too fast for it
+  for (const i of main.querySelectorAll('.frame.soft > img')) if (!i.softened) { await soften(i, i.tiny); await wait(30); }
+}
+async function sharpen(img) {
+  const f = img.parentNode;
+  // have the picture unpacked before it fades in, otherwise it jumps in halfway
+  await Promise.race([img.decode().catch(() => {}), wait(3000)]);
+  const mine = first?.has(img);
+  if (mine) { first.delete(img); if (!first.size) together(); }
+  await opened;
+  if (mine) await allFirst;
+  await nextFrame();
+  const done = new Promise((r) => img.addEventListener('transitionend', r, { once: true }));
+  img.classList.add('ready');
+  await Promise.race([done, wait(FADE * 2)]); // really over, not just by the clock:
+  for (let i = 0; i < 20 && f?.offsetWidth && getComputedStyle(img).opacity < 0.99; i++) await wait(300);
+  f?.classList.remove('soft');
+  f?.querySelector('canvas.soft')?.remove();
+  conduct();
+}
 function still(img, url, tiny) {
   let failed = 0;
   const settle = () => { pending.delete(img); if (!pending.size) next(); };
+  img.tiny = tiny;
   img.fetchPriority = 'high';
-  img.onload = () => {
-    img.classList.add('ready'); settle();
-    // once the still has faded in, the soft layer under it is only a burden for the graphics
-    setTimeout(() => { const f = img.parentNode; f?.classList.remove('soft'); f?.querySelector('canvas.soft')?.remove(); conduct(); }, 1500);
-  };
+  img.onload = () => { settle(); sharpen(img); };
   img.onerror = () => {
-    if (++failed > 4) { img.parentNode?.classList.remove('soft'); conduct(); return settle(); }
+    if (++failed > 4) {
+      first?.delete(img); if (first && !first.size) together();
+      img.parentNode?.classList.remove('soft'); conduct(); return settle();
+    }
     setTimeout(() => { img.src = `${url}${url.includes('?') ? '&' : '?'}again=${failed}`; }, 700 * failed);
   };
-  img.fetchNow = () => { pending.add(img); setTimeout(settle, 8000); img.src = url; if (tiny) soften(img, tiny); };
+  img.fetchNow = () => {
+    pending.add(img); setTimeout(settle, 8000); img.src = url;
+    if (tiny && !first?.has(img)) calmDown.then(() => soften(img, tiny));
+  };
   if (near) near.observe(img); else img.fetchNow();
 }
 
@@ -587,8 +647,10 @@ async function main() {
   MEDIA = (site.settings.mediaBase || '').replace(/\/*$/, '/');
   const app = document.getElementById('app');
   const mainEl = document.createElement('main');
+  mainEl.className = 'arriving';
   app.replaceChildren(...chrome(site), mainEl);
   (PAGE === 'project' ? project : home)(site, mainEl);
+  arrive(mainEl);
 }
 
 /* try fonts without publishing: add ?font=garamond (or any key of FONTS) to the address */
