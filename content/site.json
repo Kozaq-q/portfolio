@@ -70,6 +70,57 @@
           "src": "r2:media/project/mwqj68bxx474-profundum3-portfolio.mov",
           "poster": "media/project/mwqj68bxx474-profundum3-portfolio-poster.webp",
           "ratio": 1.7778
+        },
+        {
+          "id": "my7fhu5xm7zx",
+          "type": "video",
+          "src": "r2:media/profundum/my7fkdaglnje-profundum4-portfolio-light.mp4",
+          "poster": "media/profundum/my7fhtv73ojp-profundum4-portfolio-poster.webp",
+          "ratio": 1.7778,
+          "crop": [
+            0.5067,
+            0,
+            0.4933,
+            1
+          ],
+          "light": {
+            "keep": 50,
+            "side": 0
+          }
+        },
+        {
+          "id": "my7fhupj9oeu",
+          "type": "video",
+          "src": "r2:media/profundum/my7fmwxhgy75-profundum6-portfolio-light.mp4",
+          "poster": "media/profundum/my7fhufxgw46-profundum6-portfolio-poster.webp",
+          "ratio": 1.7778,
+          "crop": [
+            0,
+            0,
+            0.4918,
+            1
+          ],
+          "light": {
+            "keep": 50,
+            "side": 0
+          }
+        },
+        {
+          "id": "my7fhufwgghc",
+          "type": "video",
+          "src": "r2:media/profundum/my7flpnkv84n-profundum5-portfolio-light.mp4",
+          "poster": "media/profundum/my7fhu5y11pt-profundum5-portfolio-poster.webp",
+          "ratio": 1.7778,
+          "light": {
+            "keep": 30,
+            "side": 0
+          }
+        },
+        {
+          "id": "my7fi05ho4jm",
+          "type": "image",
+          "src": "media/profundum/my7fhzx55l9j-screenshot-2026-12-28-at-15-49-48.webp",
+          "ratio": 1.7778
         }
       ],
       "cover": "mwqj65mtz2cf"
@@ -933,6 +984,14 @@
     {
       "p": "metro4x",
       "m": "my7ffk6ni809"
+    },
+    {
+      "p": "profundum",
+      "m": "my7fhu5xm7zx"
+    },
+    {
+      "p": "profundum",
+      "m": "my7fhupj9oeu"
     }
   ],
   "homeCanvas": true,
@@ -1084,6 +1143,14 @@
     {
       "p": "metro4x",
       "m": "my7ffk6ni809"
+    },
+    {
+      "p": "profundum",
+      "m": "my7fhu5xm7zx"
+    },
+    {
+      "p": "profundum",
+      "m": "my7fhupj9oeu"
     }
   ]
 }
