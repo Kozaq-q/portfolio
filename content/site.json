@@ -768,21 +768,6 @@
     },
     {
       "p": "pipsquick",
-      "m": "mwquardrlrke",
-      "w": 50,
-      "pos": [
-        0.5,
-        3.06182
-      ],
-      "crop": [
-        0.1292,
-        0,
-        0.7568,
-        1
-      ]
-    },
-    {
-      "p": "pipsquick",
       "m": "mwquarb6cr61",
       "pos": [
         0,
@@ -1004,10 +989,6 @@
         0.8607,
         1
       ]
-    },
-    {
-      "p": "pipsquick",
-      "m": "mwquardrlrke"
     },
     {
       "p": "pipsquick",
