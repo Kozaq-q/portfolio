@@ -88,7 +88,7 @@
       ],
       "description": "",
       "festivals": [
-        "PL Music Video Awards 2026 - Rock clip of the year"
+        "PL Music Video Awards 2026 - Rock video clip of the year"
       ],
       "film": "https://vimeo.com/1129202706/7209890144?fl=tl&fe=ec&share=copy",
       "media": [
@@ -137,7 +137,10 @@
         }
       ],
       "description": "",
-      "festivals": [],
+      "festivals": [
+        "Beast Film Festival 2024, Portugal - Main Award",
+        "Młodzi i Film Koszalin - Special Mention"
+      ],
       "film": "",
       "media": [
         {
@@ -200,7 +203,11 @@
         }
       ],
       "description": "",
-      "festivals": [],
+      "festivals": [
+        "FPFF Gdynia 2024 - Official selection",
+        "Torino Underground Film Festival - Best short film",
+        "Warsaw Film festival 2024 - Best Polish Shorts nominee"
+      ],
       "film": "",
       "media": [
         {
@@ -300,9 +307,9 @@
       ],
       "description": "",
       "festivals": [
-        "Festiwal Polskich Filmów Fabularnych, Gdynia 2023 - nominacja",
-        "Trieste Film Festival 2024 - nominacja",
-        "Festiwal \"Młodzi i Film\" 2023 - nominacja"
+        "FPFF Gdynia 2023 - Official selection",
+        "Trieste Film Festival 2024 - Official selection",
+        "Festiwal \"Młodzi i Film\" 2023 - Official selection"
       ],
       "film": "",
       "media": [
