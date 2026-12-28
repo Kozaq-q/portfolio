@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=79';
-import { FONTS } from './shell.js?v=79';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=80';
+import { FONTS } from './shell.js?v=80';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -140,7 +140,16 @@ function tidy() {
 }
 function play(v) {
   // fetching is quiet, but opening a clip wakes the video decoder: not while the stills are sharpening
-  if (!isSettled && !v.dataset.asked) { calmDown.then(() => { if (wanted.has(v)) play(v); }); return; }
+  if (!v.dataset.asked && !v.hasAttribute('src')) { // one at a time: several at once cost frames
+    if (v.dataset.inline) return;
+    v.dataset.inline = '1';
+    opening = Promise.all([opening, calmDown]).then(() => wait(220)).then(() => { delete v.dataset.inline; if (wanted.has(v) && here.has(v)) openClip(v); });
+    return;
+  }
+  openClip(v);
+}
+let opening = Promise.resolve();
+function openClip(v) {
   // if playing isn't allowed (e.g. Low Power Mode) the still simply stays
   const go = () => conduct();
   if (v.hasAttribute('src')) return go();
@@ -337,7 +346,9 @@ async function arrive(main) {
   await wait(250); // a moment to see the soft picture
   open();
   setTimeout(together, TOGETHER);
-  await calmDown; // then the rest of the page, one tile at a time, so that no scroll is too fast for it
+  await calmDown;
+  await wait(1800); // let the clips start first
+  // then the rest of the page, one tile at a time, so that no scroll is too fast for it
   for (const i of main.querySelectorAll('.frame.soft > img')) if (!i.softened) { await soften(i, i.tiny); await wait(30); }
 }
 async function sharpen(img) {
@@ -353,11 +364,13 @@ async function sharpen(img) {
   img.classList.add('ready');
   await Promise.race([done, wait(FADE * 2)]); // really over, not just by the clock:
   for (let i = 0; i < 20 && f?.offsetWidth && getComputedStyle(img).opacity < 0.99; i++) await wait(300);
+  await (clearing = clearing.then(() => wait(60)));
   f?.classList.remove('soft');
   f?.querySelector('canvas.soft')?.remove();
-  if (mine) settled();
+  if (mine) wait(150).then(settled);
   conduct();
 }
+let clearing = Promise.resolve();
 function still(img, url, tiny) {
   let failed = 0;
   const settle = () => { pending.delete(img); if (!pending.size) next(); };
