@@ -257,3 +257,20 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .slim footer { display: flex; flex-wrap: wrap; gap: 8px; } .slim footer .spacer { flex: 1; }
 .slim .btn:disabled { opacity: .4; cursor: default; }
 @media (max-width: 700px) { .slim { padding: 14px; } .slim .set { grid-template-columns: 1fr; } .slim dl { justify-content: space-between; gap: 12px; } }
+
+/* shorten a clip */
+.m .lighter .weight { margin-right: auto; }
+.m .lighter .btn { padding-left: 5px; padding-right: 5px; }
+.slim.trimmer { width: min(940px, calc(100vw - 32px)); }
+.trimmer .cmp { cursor: default; width: min(100%, calc(48vh * var(--r, 1.78))); }
+.strip { position: relative; height: 52px; margin: 14px 8px 0; background: #0f0f0e; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+.strip canvas { width: 100%; height: 100%; display: block; }
+.strip .off { position: absolute; top: 0; bottom: 0; background: rgba(15, 15, 14, .74); pointer-events: none; }
+.strip .off.a { left: 0; } .strip .off.b { right: 0; }
+.strip .head { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.45); pointer-events: none; }
+.strip .grip { position: absolute; top: -3px; bottom: -3px; width: 12px; padding: 0; border: 1px solid #fff; border-radius: 2px; background: var(--fg); cursor: ew-resize; touch-action: none; }
+.strip .grip::before { content: ""; position: absolute; inset: -4px -8px; }
+.strip .grip::after { content: ""; position: absolute; left: 4px; top: 35%; bottom: 35%; width: 2px; background: #fff; }
+.strip .grip.a { margin-left: -12px; } .strip .grip:focus-visible { outline: 2px solid #4a8cff; outline-offset: 1px; }
+.trimmer .play { flex-wrap: wrap; margin-top: 14px; } .trimmer .play .spacer { flex: 1; } .trimmer .play [data-at] { min-width: 60px; }
+.trimmer dl { margin: 14px 0; flex-wrap: wrap; }

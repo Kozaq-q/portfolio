@@ -1,9 +1,10 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=103';
-import { openSlim } from './slim.js?v=103';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect, within, outOf } from '../assets/wall.js?v=103';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=104';
+import { openSlim } from './slim.js?v=104';
+import { openTrim } from './trim.js?v=104';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect, within, outOf } from '../assets/wall.js?v=104';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -18,7 +19,8 @@ const S = {
   files: new Map(),  // path -> { blob, url, uploaded }
   removed: new Set(),// media paths to delete on publish
   sizes: new Map(),  // path -> bytes (or a promise)
-  before: new Map(), // clip id -> path of its original, for clips made lighter before their first publish
+  before: new Map(), // clip id -> path of its original, for clips made lighter or shorter before their first publish
+  newStill: new Set(), // clips whose still changed: their tiny preview is made again
   tab: 'projects',
   current: null,     // slug being edited
   busy: false,
@@ -154,6 +156,7 @@ async function publish() {
     for (const [, f] of uploads) f.uploaded = true;
     for (const [path, f] of S.files) if (!used.has(path)) { URL.revokeObjectURL(f.url); S.files.delete(path); }
     S.removed.clear();
+    S.newStill.clear();
     for (const key of r2Gone) r2Delete(key).catch((e) => console.warn('R2 delete', key, e));
     S.baseJson = JSON.stringify(S.site);
     S.baseSlugs = slugs;
@@ -356,7 +359,7 @@ function slimWebp(url) {
 async function tinyFile(old) {
   const all = S.site.projects.flatMap((p) => p.media), next = {};
   for (const m of all) {
-    try { next[m.id] = old[m.id] || await tinyOf(m); } catch (e) { console.warn('No tiny preview for', m.id, e); }
+    try { next[m.id] = (!S.newStill.has(m.id) && old[m.id]) || await tinyOf(m); } catch (e) { console.warn('No tiny preview for', m.id, e); }
   }
   return JSON.stringify(next) === JSON.stringify(old) ? null : JSON.stringify(next, null, 0).replaceAll('","', '",\n"') + '\n';
 }
@@ -389,28 +392,56 @@ function dropVersion(path) {
   if (f) { URL.revokeObjectURL(f.url); S.files.delete(path); }
   if (!f || f.uploaded) S.removed.add(path); // already in the storage: goes with the next publish
 }
+const isMade = (m) => originalOf(m) !== m.src;       // lighter, shorter or both
+const lightOf = (m) => (isMade(m) ? m.light : undefined);
+const trimOf = (m) => (isMade(m) ? m.trim : undefined);
+const nameOf = (path) => path.split('/').pop().replace(/^[a-z0-9]+-/, '').replace(/\.[^.]+$/, '');
+// Puts a file made from the original in place of the clip; without a blob the original comes back.
+// The original stays in the storage, so this can always be taken back.
+function useVersion(p, m, blob, { light, trim }) {
+  const orig = originalOf(m), made = isMade(m);
+  if (made) dropVersion(m.src);
+  if (blob) {
+    if (!made) { if (S.files.has(orig) && !S.files.get(orig).uploaded) S.before.set(m.id, orig); else m.orig = orig; }
+    const name = nameOf(orig).replace(/-(light|short)$/, '').slice(0, 40);
+    m.src = addFile(`${orig.startsWith('r2:') ? 'r2:' : ''}media/${p.slug}/${uid()}-${name}-${light ? 'light' : 'short'}.mp4`, blob);
+  } else { m.src = orig; delete m.orig; S.before.delete(m.id); }
+  if (light) m.light = light; else delete m.light;
+  if (trim) m.trim = trim; else delete m.trim;
+}
+const again = () => { const y = scrollY; render(); scrollTo(0, y); };
 function makeLighter(p, m) {
-  const orig = originalOf(m), lighter = orig !== m.src;
-  const name = orig.split('/').pop().replace(/^[a-z0-9]+-/, '').replace(/\.[^.]+$/, '');
+  const orig = originalOf(m), trim = trimOf(m), light = lightOf(m);
   openSlim({
-    title: `${p.title} — ${name}`, poster: mediaUrl(m.poster), ratio: m.ratio, size: sizeOf(orig), fetchBlob: fetchBlob(orig), inUse: lighter,
-    setting: m.light,
+    title: `${p.title} — ${nameOf(orig)}`, poster: mediaUrl(m.poster), ratio: m.ratio, size: sizeOf(orig), fetchBlob: fetchBlob(orig), inUse: !!light,
+    setting: light, trim,
     onUse: (blob, setting) => {
-      // the original stays in the storage, so this can always be taken back
-      if (lighter) dropVersion(m.src);
-      else if (S.files.has(orig) && !S.files.get(orig).uploaded) S.before.set(m.id, orig);
-      else m.orig = orig;
-      m.src = addFile(`${orig.startsWith('r2:') ? 'r2:' : ''}media/${p.slug}/${uid()}-${name.replace(/-light$/, '').slice(0, 40)}-light.mp4`, blob);
-      m.light = setting;
-      render();
+      useVersion(p, m, blob, { light: setting, trim });
+      again();
       toast('The lighter version is in place. Publish to put it on the site.', 5000);
     },
-    onRestore: () => {
-      dropVersion(m.src);
-      m.src = orig;
-      delete m.orig; delete m.light; S.before.delete(m.id);
-      render();
-      toast('Back to the original.', 4000);
+    onRestore: (blob) => {
+      useVersion(p, m, blob, { trim });
+      again();
+      toast('Back to the original quality.', 4000);
+    },
+  });
+}
+function shorten(p, m) {
+  const orig = originalOf(m), light = lightOf(m), f = S.files.get(orig);
+  openTrim({
+    title: `${p.title} — ${nameOf(orig)}`, poster: mediaUrl(m.poster), ratio: m.ratio, fetchBlob: fetchBlob(orig),
+    trim: trimOf(m), setting: light, fresh: !!f && !f.uploaded,
+    onUse: async (blob, trim, original) => {
+      // the still is always taken from the clip as it will play, so the clip starts right from it
+      const { poster } = await processVideo(blob || original);
+      const old = m.poster;
+      useVersion(p, m, blob, { light, trim });
+      m.poster = addFile(`media/${p.slug}/${uid()}-${nameOf(orig).slice(0, 40)}-poster.${poster.ext}`, poster.blob);
+      if (old) dropVersion(old);
+      S.newStill.add(m.id);
+      again();
+      toast(trim ? 'The clip is shorter. Publish to put it on the site.' : 'The clip has its whole length again. Publish to put it on the site.', 5000);
     },
   });
 }
@@ -690,6 +721,7 @@ function editor(box, p) {
     if (shotRect(m)) applyCrop(th.firstElementChild, coverRect(shotRect(m), m.ratio || 16 / 9, 1.6));
   });
   el.querySelectorAll('[data-crop]').forEach((b) => (b.onclick = () => { const m = p.media.find((x) => x.id === b.dataset.crop); if (m) openCrop(p, m); }));
+  el.querySelectorAll('[data-shorten]').forEach((b) => (b.onclick = () => { const m = p.media.find((x) => x.id === b.dataset.shorten); if (m) shorten(p, m); }));
   el.querySelectorAll('[data-lighter]').forEach((b) => (b.onclick = () => { const m = p.media.find((x) => x.id === b.dataset.lighter); if (m) makeLighter(p, m); }));
   Promise.all([...el.querySelectorAll('[data-weight]')].map(async (w) => {
     const n = await sizeOf(w.dataset.weight);
@@ -741,7 +773,7 @@ function mediaCard(p, m, i) {
         <button class="btn quiet" data-mright="${i}" ${i === p.media.length - 1 ? 'disabled' : ''} aria-label="Move later">→</button>
         <button class="btn quiet" data-mrm="${i}" aria-label="Remove">×</button></span>
       </div>
-      ${m.type === 'video' ? `<div class="lighter"><span class="weight" data-weight="${esc(m.src)}">…</span><button class="btn quiet" data-lighter="${esc(m.id)}">${originalOf(m) !== m.src ? 'Lighter version · change' : 'Make lighter'}</button></div>` : ''}
+      ${m.type === 'video' ? `<div class="lighter"><span class="weight" data-weight="${esc(m.src)}">…</span><button class="btn quiet" data-shorten="${esc(m.id)}" title="Keep only a part of this clip">${trimOf(m) ? 'Shortened' : 'Shorten'}</button><button class="btn quiet" data-lighter="${esc(m.id)}">${lightOf(m) ? 'Lighter' : 'Make lighter'}</button></div>` : ''}
     </div>`;
 }
 

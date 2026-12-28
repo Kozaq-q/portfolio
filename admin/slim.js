@@ -18,7 +18,7 @@ const frameSize = (side, info) => {
   return { width: even(info.width * k), height: even(info.height * k) };
 };
 
-async function read(blob) {
+export async function read(blob) {
   lib ||= import(LIB).catch((e) => { lib = null; throw new Error('Could not load the video tool. Check your internet connection and try again.'); });
   const M = await lib;
   const input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(blob) });
@@ -29,11 +29,13 @@ async function read(blob) {
 
 // Encoders tend to leave part of the room unused, which costs quality for nothing. So the clip is
 // encoded again with a corrected data rate until the file really is as big as you allowed.
-async function encode(blob, { keep, side }, onProgress, job) {
+// trim: [start, end] in seconds, to encode only that part.
+export async function encode(blob, { keep, side, trim }, onProgress, job) {
   const { M, input, track } = await read(blob);
   if (!(await track.canDecode())) throw new Error("This browser can't read the clip's format. Try Chrome or Safari, or export the clip as H.264.");
   const { width, height } = frameSize(side, { width: track.displayWidth, height: track.displayHeight });
-  const duration = await input.computeDuration(), want = (blob.size * keep) / 100;
+  const full = await input.computeDuration(), duration = trim ? trim[1] - trim[0] : full;
+  const want = (blob.size * (duration / full) * keep) / 100;
   let rate = Math.round((want * 8) / duration), best = null, last = 0;
   if (!(await M.canEncodeVideo('avc', { width, height, bitrate: rate }))) throw new Error("This browser can't make H.264 video. Open Studio in Chrome or Safari.");
   for (let pass = 1; pass <= 5; pass++) {
@@ -42,6 +44,7 @@ async function encode(blob, { keep, side }, onProgress, job) {
       input: (await read(blob)).input,
       output: new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target }),
       video: { codec: 'avc', width, height, fit: 'fill', bitrate: rate, keyFrameInterval: 5, forceTranscode: true },
+      ...(trim ? { trim: { start: trim[0], end: trim[1] } } : {}),
       audio: { discard: true }, // clips play without sound on the site
       showWarnings: false,
     });
@@ -62,15 +65,35 @@ async function encode(blob, { keep, side }, onProgress, job) {
   return best;
 }
 
+// The chosen part in the quality of the file: copied as it is when it begins at a key frame,
+// otherwise encoded at the same data rate.
+export async function cutPart(blob, trim, onProgress, job) {
+  const { M, input, track } = await read(blob);
+  const key = await new M.EncodedPacketSink(track).getKeyPacket(trim[0] + 0.001, { metadataOnly: true });
+  if (!key || Math.abs(key.timestamp - trim[0]) > 0.002) return encode(blob, { keep: 100, side: 0, trim }, onProgress, job);
+  const target = new M.BufferTarget();
+  const conv = await M.Conversion.init({
+    input, output: new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target }),
+    trim: { start: key.timestamp, end: trim[1] }, audio: { discard: true }, showWarnings: false,
+  });
+  if (!conv.isValid) throw new Error("This clip can't be cut in this browser.");
+  conv.onProgress = (x) => onProgress(x, 1);
+  job.cancel = () => conv.cancel();
+  if (job.stopped) { await conv.cancel(); return null; }
+  await conv.execute();
+  return job.stopped ? null : new Blob([target.buffer], { type: 'video/mp4' });
+}
+
 /* title     what to call the clip
    poster    its still, shown until the original has been fetched; ratio = its proportions
    size      bytes of the original (or a promise)
    fetchBlob (onProgress) → the original file
    inUse     bytes of the lighter version already in use, if any
    setting   { keep, side } to begin with
+   trim      [start, end] when the clip is shortened: only that part is shown, measured and made
    onUse     (blob, setting) the lighter version was accepted
-   onRestore go back to the original (only when inUse) */
-export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse, setting = DEFAULT, onUse, onRestore }) {
+   onRestore (blob) go back to the original (only when inUse); blob: its part, for a shortened clip */
+export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse, setting = DEFAULT, trim, onUse, onRestore }) {
   const el = h(`
     <dialog class="slim" aria-label="Make the clip lighter">
       <header><h2>Make lighter</h2><span class="mute">${esc(title)}</span><button class="btn quiet" data-close aria-label="Close">×</button></header>
@@ -109,6 +132,10 @@ export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse
   const made = new Map(); // setting → { blob, url }
   let blob = null, bytes = 0, job = null, cut = 0.5, zoom = 1, at = [50, 50], playing = true, closed = false, fps = 25, info = null;
 
+  // a shortened clip: A plays its part of the original, B is only that part
+  const off = trim ? trim[0] : 0, end = () => (trim ? Math.min(trim[1], A.duration || trim[1]) : A.duration || 1);
+  const pos = () => A.currentTime - off;
+
   let side = setting.side;
   const now = () => ({ keep: 100 - Number($('[data-keep]').value), side });
   const key = () => `${now().keep}/${side}`;
@@ -136,7 +163,7 @@ export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse
     if (done && B.dataset.src !== done.url) {
       B.dataset.src = done.url; B.src = done.url;
       B.classList.add('late'); // hidden until it stands on the same moment as the original
-      B.onloadeddata = () => { B.currentTime = A.currentTime; if (playing) B.play().catch(() => {}); };
+      B.onloadeddata = () => { B.currentTime = Math.max(0, pos()); if (playing) B.play().catch(() => {}); };
     }
     if (!done) B.pause();
     draw();
@@ -152,21 +179,22 @@ export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse
   const toggle = (on) => {
     playing = on;
     $('[data-pp]').textContent = on ? 'Pause' : 'Play';
-    if (on) { A.play().catch(() => {}); if (!B.hidden) B.play().catch(() => {}); } else { A.pause(); B.pause(); B.currentTime = A.currentTime; }
+    if (on) { A.play().catch(() => {}); if (!B.hidden) B.play().catch(() => {}); } else { A.pause(); B.pause(); B.currentTime = Math.max(0, pos()); }
   };
-  const jump = (t) => { t = Math.min(Math.max(0, t), (A.duration || 1) - 0.01); A.currentTime = t; if (!B.hidden) B.currentTime = t; };
+  const jump = (t) => { t = Math.min(Math.max(0, t), end() - off - 0.01); A.currentTime = t + off; if (!B.hidden) B.currentTime = t; };
   let raf = 0;
-  B.addEventListener('timeupdate', () => { if (Math.abs(A.currentTime - B.currentTime) < 0.08) B.classList.remove('late'); });
+  B.addEventListener('timeupdate', () => { if (Math.abs(pos() - B.currentTime) < 0.08) B.classList.remove('late'); });
   B.addEventListener('seeked', () => { if (!playing) B.classList.remove('late'); });
   const tick = () => {
     if (closed) return;
+    if (trim && A.readyState > 1 && !A.seeking && (A.currentTime >= end() - 0.02 || pos() < -0.05)) { A.currentTime = off; if (!B.hidden) B.currentTime = 0; }
     // keep both on the same frame: a small lag is caught up by speed, a big one by a jump
     if (playing && !B.hidden && B.readyState > 1 && !A.seeking && !B.seeking) {
-      const d = A.currentTime - B.currentTime;
-      if (Math.abs(d) > 0.35) { B.currentTime = A.currentTime + 0.06; B.playbackRate = 1; }
+      const d = pos() - B.currentTime;
+      if (Math.abs(d) > 0.35) { B.currentTime = Math.max(0, pos()) + 0.06; B.playbackRate = 1; }
       else B.playbackRate = Math.abs(d) < 0.012 ? 1 : 1 + Math.max(-0.4, Math.min(0.4, d * 4));
     }
-    if (document.activeElement !== time || playing) time.value = A.duration ? A.currentTime / A.duration : 0;
+    if (document.activeElement !== time || playing) time.value = A.duration ? pos() / (end() - off) : 0;
     raf = requestAnimationFrame(tick);
   };
   const fail = (e) => { const p = $('[data-err]'); p.hidden = !e; p.textContent = e ? e.message || String(e) : ''; };
@@ -186,6 +214,7 @@ export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse
       }, mine);
       if (closed) return null;
       blob = b; bytes = b.size;
+      if (trim) { bytes *= (trim[1] - trim[0]) / await (await read(b)).input.computeDuration(); if (closed) return null; }
       urlA = URL.createObjectURL(b);
       A.preload = 'auto'; A.src = urlA; A.load();
       // length and size of the picture straight from the file, so the estimate needs no player
@@ -212,7 +241,7 @@ export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse
         if (mine.stopped || closed) return;
       }
       wait('Making the lighter version…');
-      const out = await encode(blob, set, (x, pass) => { if (job === mine) wait(`${pass > 1 ? `Refining the quality (${pass})` : 'Making the lighter version'}… ${Math.round(x * 100)}%`, x); }, mine);
+      const out = await encode(blob, { ...set, trim }, (x, pass) => { if (job === mine) wait(`${pass > 1 ? `Refining the quality (${pass})` : 'Making the lighter version'}… ${Math.round(x * 100)}%`, x); }, mine);
       if (mine.stopped || !out) return;
       made.set(k, { blob: out, url: URL.createObjectURL(out) });
     } catch (e) {
@@ -252,10 +281,22 @@ export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse
     changed();
   }));
   $('[data-use]').onclick = () => { const d = made.get(key()), set = now(); if (!d) return; close(); onUse(d.blob, set); };
-  if (inUse) $('[data-restore]').onclick = () => { close(); onRestore(); };
+  if (inUse) $('[data-restore]').onclick = async () => {
+    if (!trim) { close(); onRestore(); return; }
+    const mine = (job = { stopped: false }); // shortened: the same part again, in full quality
+    fail(); numbers();
+    try {
+      wait('Loading the original…', got);
+      await original();
+      if (mine.stopped || closed) return;
+      const out = await cutPart(blob, trim, (x) => { if (job === mine) wait(`Going back to full quality… ${Math.round(x * 100)}%`, x); }, mine);
+      if (mine.stopped || !out) return;
+      job = null; close(); onRestore(out);
+    } catch (e) { if (!mine.stopped) { console.error(e); fail(e); } } finally { if (job === mine) { job = null; wait(null); if (!closed) numbers(); } }
+  };
   $('[data-pp]').onclick = () => toggle(!playing);
-  el.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { toggle(false); jump(A.currentTime + Number(b.dataset.step) / fps); }));
-  time.oninput = () => { if (playing) toggle(false); jump(time.value * (A.duration || 0)); };
+  el.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { toggle(false); jump(pos() + Number(b.dataset.step) / fps); }));
+  time.oninput = () => { if (playing) toggle(false); jump(time.value * (end() - off)); };
   el.querySelectorAll('[data-zoom]').forEach((b) => (b.onclick = () => {
     zoom = Number(b.dataset.zoom);
     el.querySelectorAll('[data-zoom]').forEach((x) => x.setAttribute('aria-pressed', x === b));
@@ -272,7 +313,7 @@ export function openSlim({ title, poster, ratio = 16 / 9, size, fetchBlob, inUse
   A.onloadedmetadata = () => { cmp.style.aspectRatio = `${A.videoWidth} / ${A.videoHeight}`; cmp.style.setProperty('--r', A.videoWidth / A.videoHeight); numbers(); };
   A.addEventListener('timeupdate', () => { if (A.readyState > 1) $('.pic img')?.remove(); }); // the still has done its job
   A.onerror = () => { if (!closed && A.hasAttribute('src')) fail(new Error("The original can't be shown in this browser.")); };
-  Promise.resolve(size).then((n) => { if (!closed && !bytes) { bytes = n || 0; numbers(); } });
+  Promise.resolve(size).then((n) => { if (!closed && !bytes && !trim) { bytes = n || 0; numbers(); } });
   document.body.append(el);
   el.showModal();
   numbers(); toggle(true); tick();
