@@ -1,10 +1,10 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=105';
-import { openSlim } from './slim.js?v=105';
-import { openTrim } from './trim.js?v=105';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect, within, outOf } from '../assets/wall.js?v=105';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=106';
+import { openSlim } from './slim.js?v=106';
+import { openTrim } from './trim.js?v=106';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect, within, outOf } from '../assets/wall.js?v=106';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -27,6 +27,9 @@ const S = {
   homeView: 'desktop',
   homeWall: null,
   homeSel: null,
+  drafts: { desktop: [], phone: [] }, // saved homepage layouts (content/drafts.json)
+  openDraft: {},       // view → id of the draft it was opened from or saved as
+  showHidden: true,    // hidden tiles stay visible (and marked) in the homepage editor
 };
 
 /* ---------- helpers ---------- */
@@ -56,6 +59,7 @@ function toast(msg, ms = 3200) {
 async function gh(path, opts = {}) {
   const { owner, repo } = S.cfg;
   const res = await fetch(`${API}/repos/${owner}/${repo}${path}`, {
+    cache: 'no-store', // GitHub lets browsers keep answers for a minute: too old right after a save
     ...opts,
     headers: {
       Authorization: `Bearer ${S.cfg.token}`,
@@ -90,9 +94,35 @@ async function connect() {
   const repo = await info.json();
   if (repo.permissions && !repo.permissions.push) throw new Error('This token can read but not write. Give it “Contents: Read and write”.');
   S.cfg.branch = S.cfg.branch || repo.default_branch;
-  const text = await gh(`/contents/content/site.json?ref=${encodeURIComponent(S.cfg.branch)}`, { raw: true });
+  const [text] = await Promise.all([
+    gh(`/contents/content/site.json?ref=${encodeURIComponent(S.cfg.branch)}`, { raw: true }),
+    readDrafts().then(({ all }) => { S.drafts = all; }),
+  ]);
   return JSON.parse(text);
 }
+
+/* ---------- drafts of the homepage layout ----------
+   Kept in their own file, so saving one never publishes anything. A draft remembers the tiles of
+   one view and which files existed then: whatever came later is marked as new when you open it. */
+const tidyDrafts = (d) => ({ desktop: d?.desktop || [], phone: d?.phone || [] });
+async function readDrafts() {
+  try {
+    const f = await gh(`/contents/content/drafts.json?ref=${encodeURIComponent(S.cfg.branch)}`);
+    const text = new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g, '')), (c) => c.charCodeAt(0)));
+    return { sha: f.sha, all: tidyDrafts(JSON.parse(text)) };
+  } catch (e) { if (e.status === 404) return { all: tidyDrafts({}) }; throw e; }
+}
+// change(drafts) is applied to the newest saved file, so drafts from another computer stay
+async function saveDrafts(change) {
+  if (S.offline) { change(S.drafts); return; }
+  const { sha, all } = await readDrafts();
+  change(all);
+  const content = await b64(new Blob([JSON.stringify(all, null, 1) + '\n']));
+  await gh('/contents/content/drafts.json', { method: 'PUT', body: JSON.stringify({ message: 'Save layout draft (Studio)', content, branch: S.cfg.branch, ...(sha ? { sha } : {}) }) });
+  S.drafts = all;
+}
+const mediaIds = (site) => site.projects.flatMap((p) => (p.media || []).map((m) => m.id));
+const homeOf = (id) => S.site.projects.find((p) => p.media.some((m) => m.id === id)); // the project a file is in
 
 async function publish() {
   if (S.offline) return toast('Preview mode — connect to GitHub to publish.');
@@ -740,7 +770,11 @@ function editor(box, p) {
   el.querySelectorAll('[data-onhome]').forEach((c) => (c.onchange = () => {
     const id = c.dataset.onhome;
     if (c.checked) { S.site.home.push({ p: p.slug, m: id }); S.site.homePhone?.push({ p: p.slug, m: id }); }
-    else S.site.home = S.site.home.filter((t) => !(t.p === p.slug && t.m === id));
+    else {
+      const rest = (t) => !(t.p === p.slug && t.m === id);
+      S.site.home = S.site.home.filter(rest);
+      if (S.site.homePhone) S.site.homePhone = S.site.homePhone.filter(rest);
+    }
     status();
   }));
 
@@ -764,7 +798,7 @@ function editor(box, p) {
 const offSite = (t) => { const p = S.site.projects.find((x) => x.slug === t.p); return !!(p?.hidden || p?.media.find((x) => x.id === t.m)?.hidden); };
 
 function mediaCard(p, m, i) {
-  const onHome = S.site.home.some((t) => t.p === p.slug && t.m === m.id);
+  const onHome = [...S.site.home, ...(S.site.homePhone || [])].some((t) => t.p === p.slug && t.m === m.id);
   const isNew = S.files.has(m.src) && !S.files.get(m.src).uploaded;
   const shown = p.media.filter((x) => !x.hidden);
   const isCover = (shown.find((x) => x.id === p.cover) || shown[0]) === m;
@@ -789,10 +823,10 @@ function mediaCard(p, m, i) {
     </div>`;
 }
 
-// the phone list only ever holds shots that are on the desktop homepage
+// the phone has its own list; it only lets go of files that no longer exist
 function syncPhone() {
   if (!S.site.homePhone) return;
-  S.site.homePhone = S.site.homePhone.filter((x) => S.site.home.some((t) => t.p === x.p && t.m === x.m));
+  S.site.homePhone = S.site.homePhone.filter((t) => S.site.projects.find((x) => x.slug === t.p)?.media.some((x) => x.id === t.m));
 }
 
 // next frame, or a short timer if frames are paused (background tab)
@@ -808,6 +842,12 @@ function viewHome(wrap) {
   // what this view edits: the desktop list, the phone's own list, or (phone without its own list) a read-only copy
   const list = phone && own ? S.site.homePhone : home;
   const editable = !phone || own;
+  const view = phone ? 'phone' : 'desktop';
+  const draft = S.drafts[view].find((d) => d.id === S.openDraft[view]);
+  const known = new Set(draft ? draft.known : mediaIds(JSON.parse(S.baseJson))); // files this layout was made with
+  const isNew = (t) => !known.has(t.m);
+  const seen = (t) => S.showHidden || !offSite(t);
+  const hiddenTiles = list.filter(offSite).length, newTiles = list.filter((t) => isNew(t) && !offSite(t)).length;
   const sized = true; // a phone without its own layout mirrors the desktop one, sizes and all
   const el = h(`
     <div>
@@ -826,6 +866,12 @@ function viewHome(wrap) {
           : '<button class="btn" data-own>Make a separate phone layout</button>') : ''}
         <span class="hint" data-scale style="margin:0 0 0 auto"></span>
       </div>
+      <div class="drafts" data-drafts></div>
+      ${hiddenTiles || newTiles ? `<div class="marks">
+        ${newTiles ? `<span><i class="flag new">New</i> ${newTiles} ${newTiles === 1 ? 'file' : 'files'} added ${draft ? `after “${esc(draft.name)}” was saved` : 'since the last publish'}</span>` : ''}
+        ${hiddenTiles ? `<span><i class="flag hid">Hidden</i> ${hiddenTiles} ${hiddenTiles === 1 ? 'tile is' : 'tiles are'} not on the site${S.showHidden ? '. There the others close the gap' : ''}</span>
+        <label><input type="checkbox" data-showhidden ${S.showHidden ? 'checked' : ''}> Show hidden tiles here</label>` : ''}
+      </div>` : ''}
       ${home.length ? `
       <div class="homecols">
         <div class="stage">
@@ -872,10 +918,15 @@ function viewHome(wrap) {
   const ownBtn = $('[data-own]', el); if (ownBtn) ownBtn.onclick = makeOwn;
   const unown = $('[data-unown]', el);
   if (unown) unown.onclick = () => { if (!confirm('Drop the phone layout? Phones will show the desktop layout again, scaled down.')) return; delete S.site.homePhone; S.homeSel = null; render(); };
+  const sh = $('[data-showhidden]', el);
+  if (sh) sh.onchange = () => { S.showHidden = sh.checked; render(); };
+  const snap = () => JSON.stringify({ home: S.site.home, phone: S.site.homePhone ?? null, canvas: !!S.site.homeCanvas, open: S.openDraft });
+  let before = null; // the homepage as it was when the current action began, for Undo
+  draftBar($('[data-drafts]', el));
   if (!home.length) return;
 
   const screen = $('.screen', el), hw = $('.hw', el), insp = $('.insp', el), fold = $('.fold', el), sbar = $('.sbar', el), sfoot = $('.sfoot', el);
-  if (!list.includes(S.homeSel) || offSite(S.homeSel)) S.homeSel = null;
+  if (!list.includes(S.homeSel) || !seen(S.homeSel)) S.homeSel = null;
 
   // one tile element per homepage entry, reused across layouts so moves can animate
   const tiles = new Map();
@@ -885,7 +936,10 @@ function viewHome(wrap) {
     const m = p.media.find((x) => x.id === t.m);
     const node = h(`<div class="ht" tabindex="0">
         <img src="${esc(mediaUrl(m.type === 'video' ? m.poster : m.src))}" alt="" draggable="false">
+        ${offSite(t) ? `<span class="flag hid">${p.hidden ? 'Project hidden' : 'Hidden'}</span>` : isNew(t) ? '<span class="flag new">New</span>' : ''}
         <span class="tt"></span></div>`);
+    node.classList.toggle('is-off', offSite(t));
+    node.classList.toggle('is-new', isNew(t) && !offSite(t));
     const c = {
       el: node, t, p, m,
       get ratio() { return croppedRatio(tileRect(t, m), m.ratio || 16 / 9); },
@@ -906,8 +960,7 @@ function viewHome(wrap) {
     vp = phone ? { vw: 390, vh: 844 } : { vw: Math.max(1024, innerWidth), vh: Math.max(560, innerHeight) };
     const seam = HOME_SEAM;
     k = screen.clientWidth / vp.vw;
-    // hidden shots keep their place but are left out, as on the site
-    const cells = list.filter((t) => !offSite(t)).map(tileFor);
+    const cells = list.filter(seen).map(tileFor);
     cells.forEach((c, i) => {
       c.el.classList.toggle('sel', c.t === S.homeSel);
       applyCrop($('img', c.el), tileRect(c.t, c.m));
@@ -1093,6 +1146,87 @@ function viewHome(wrap) {
     };
   }
 
+  /* drafts: named layouts of this view. Opening one replaces only this view's layout. */
+  function layoutNow() {
+    return JSON.stringify([list, phone ? 0 : !!S.site.homeCanvas]);
+  }
+  function layoutOf(d) { return JSON.stringify([d.tiles, phone ? 0 : !!d.canvas]); }
+  // the part of the bar that depends on whether the layout was changed since
+  function draftNow() {
+    const changed = draft && layoutNow() !== layoutOf(draft);
+    const n = h(`<span data-draftnow>
+      ${draft ? `${changed ? `<button class="btn" data-dupdate>Save changes to “${esc(draft.name)}”</button>` : ''}
+      <button class="btn quiet" data-drename>Rename</button><button class="btn quiet danger" data-ddelete>Delete draft</button>` : ''}
+      <button class="btn" data-dsave ${editable ? '' : 'disabled title="The phone follows the desktop. Make a separate phone layout first."'}>${draft ? 'Save as a new draft' : 'Save as draft'}</button></span>`);
+    const busy = async (text, change, then) => {
+      if (S.busy || S.savingDraft) return toast('One moment, still saving.');
+      S.savingDraft = true;
+      n.querySelectorAll('button').forEach((b) => (b.disabled = true));
+      try { await saveDrafts(change); then?.(); toast(S.offline ? `${text} Preview mode: it is gone when you close this page.` : text, text.length > 60 ? 9000 : 4000); }
+      catch (e) { console.error(e); toast(`The draft could not be saved. ${e.message}`, 7000); }
+      finally { S.savingDraft = false; if (el.isConnected) again(); }
+    };
+    const content = () => ({ at: new Date().toISOString(), tiles: JSON.parse(JSON.stringify(list)), ...(!phone && S.site.homeCanvas ? { canvas: true } : {}), known: mediaIds(S.site) });
+    // files wait on this computer until they are published; a draft only remembers where they go
+    const waiting = () => (list.some((t) => { const m = homeOf(t.m)?.media.find((x) => x.id === t.m), f = m && S.files.get(m.src); return f && !f.uploaded; }) ? ' It has files that are not published yet: publish them, or they will be missing next time.' : '');
+    const on = (k, fn) => { const b = $(`[data-${k}]`, n); if (b) b.onclick = fn; };
+    on('dsave', () => {
+      let k = S.drafts[view].length + 1;
+      while (S.drafts[view].some((d) => d.name === `Draft ${k}`)) k++;
+      const name = prompt(`Name of this ${view} draft:`, `Draft ${k}`)?.trim();
+      if (!name) return;
+      const d = { id: uid(), name: name.slice(0, 60), ...content() };
+      busy('Draft saved. The site has not changed.' + waiting(), (all) => all[view].push(d), () => { S.openDraft = { ...S.openDraft, [view]: d.id }; });
+    });
+    on('dupdate', () => { const c = content(); busy('Draft updated. The site has not changed.' + waiting(), (all) => { const d = all[view].find((x) => x.id === draft.id); if (d) { delete d.canvas; Object.assign(d, c); } else all[view].push({ ...draft, ...c }); }); });
+    on('drename', () => {
+      const name = prompt('New name:', draft.name)?.trim();
+      if (name && name !== draft.name) busy('Renamed.', (all) => { const d = all[view].find((x) => x.id === draft.id); if (d) d.name = name.slice(0, 60); });
+    });
+    on('ddelete', () => {
+      if (!confirm(`Delete the draft “${draft.name}”? The layout you see now stays as it is.`)) return;
+      busy('Draft deleted.', (all) => { all[view] = all[view].filter((x) => x.id !== draft.id); }, () => { S.openDraft = { ...S.openDraft, [view]: null }; });
+    });
+    return n;
+  }
+  function draftBar(box) {
+    const day = (d) => new Date(d.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const about = (d) => {
+      const was = new Set(d.known), off = d.tiles.filter((t) => { const p = homeOf(t.m); return p && offSite({ p: p.slug, m: t.m }); }).length;
+      const add = S.site.projects.filter((p) => !p.hidden).flatMap((p) => p.media).filter((m) => !m.hidden && !was.has(m.id)).length;
+      return [day(d), off ? `${off} hidden` : '', add ? `${add} new` : ''].filter(Boolean).join(' · ');
+    };
+    box.replaceChildren(h(`<b>${phone ? 'Phone' : 'Desktop'} drafts</b>`),
+      h('<button class="dr" data-live title="The layout visitors see now">On the site<small>published</small></button>'),
+      ...S.drafts[view].map((d) => h(`<button class="dr" data-draft="${esc(d.id)}" aria-pressed="${d === draft}" title="Open this draft here. Visitors see it only after you publish.">${esc(d.name)}<small>${esc(about(d))}</small></button>`)),
+      draftNow());
+    $('[data-live]', box).onclick = () => {
+      const site = JSON.parse(S.baseJson);
+      openLayout({ name: 'The published layout', tiles: phone ? site.homePhone : site.home || [], canvas: site.homeCanvas, known: mediaIds(site) });
+    };
+    box.querySelectorAll('[data-draft]').forEach((b) => (b.onclick = () => openLayout(S.drafts[view].find((d) => d.id === b.dataset.draft))));
+  }
+  function openLayout(d) {
+    // one step for Undo, with everything as it was
+    (S.homeUndo ||= []).push(snap()); before = null;
+    if (S.homeUndo.length > 50) S.homeUndo.shift();
+    let gone = 0, added = 0;
+    if (!d.tiles) delete S.site.homePhone; // the published phone follows the desktop
+    else {
+      const tiles = JSON.parse(JSON.stringify(d.tiles)).filter((t) => { const p = homeOf(t.m); if (p) t.p = p.slug; else gone++; return p; });
+      // what was put on the homepage after this layout was saved comes along, below everything
+      const was = new Set(d.known);
+      for (const t of list) if (!was.has(t.m) && !tiles.some((x) => x.m === t.m)) { tiles.push({ p: t.p, m: t.m, ...(t.crop ? { crop: [...t.crop] } : {}) }); added++; }
+      if (phone) S.site.homePhone = tiles;
+      else { S.site.home = tiles; if (d.canvas) S.site.homeCanvas = true; else delete S.site.homeCanvas; }
+    }
+    S.openDraft = { ...S.openDraft, [view]: d.id || null };
+    S.homeSel = null;
+    again();
+    toast([`“${d.name}” is open. Visitors see it only after you publish; Undo brings back what was here.`,
+      added ? `${added} newer ${added === 1 ? 'tile was' : 'tiles were'} added at the end.` : '', gone ? `${gone} ${gone === 1 ? 'tile was' : 'tiles were'} left out: deleted since.` : ''].filter(Boolean).join(' '), 7000);
+  }
+
   // the tile's own crop: works inside the part of the shot that its project shows
   function framing(t, c) {
     cropEditor(insp, {
@@ -1121,7 +1255,17 @@ function viewHome(wrap) {
       const p = S.site.projects.find((q) => q.slug === x.p), m = p.media.find((q) => q.id === x.m);
       return `<button data-addph="${n}" title="Show “${esc(p.title)}” on phones"><img src="${esc(mediaUrl(m.type === 'video' ? m.poster : m.src))}" alt=""><span>+</span></button>`;
     }).join('')}</div>` : '';
-    const bindTray = () => insp.querySelectorAll('[data-addph]').forEach((b) => (b.onclick = () => {
+    // files that came after this layout was made and are not in it yet
+    const extra = S.site.projects.flatMap((p) => p.media.map((m) => ({ p: p.slug, m: m.id }))).filter((x) => isNew(x) && !offSite(x) && !list.some((y) => y.m === x.m) && !hiddenOnPhone.some((y) => y.m === x.m));
+    const extraTray = extra.length ? `<h3>New in your projects, not in this layout</h3><div class="tray fresh">${extra.map((x, n) => {
+      const p = S.site.projects.find((q) => q.slug === x.p), m = p.media.find((q) => q.id === x.m);
+      return `<button data-addnew="${n}" title="Add “${esc(p.title)}” to this layout"><img src="${esc(mediaUrl(m.type === 'video' ? m.poster : m.src))}" alt=""><i class="flag new">New</i><span>+</span></button>`;
+    }).join('')}</div>` : '';
+    const bindTray = () => { bindOld(); insp.querySelectorAll('[data-addnew]').forEach((b) => (b.onclick = () => {
+      const n = { ...extra[+b.dataset.addnew] };
+      list.push(n); S.homeSel = n; update();
+    })); };
+    const bindOld = () => insp.querySelectorAll('[data-addph]').forEach((b) => (b.onclick = () => {
       const x = hiddenOnPhone[+b.dataset.addph];
       const n = { p: x.p, m: x.m, ...(x.r ? { r: x.r } : {}) };
       list.push(n); S.homeSel = n; update();
@@ -1129,7 +1273,7 @@ function viewHome(wrap) {
     if (!t) {
       insp.innerHTML = `<p class="hint" style="margin:0">Click a tile to change its size and shape.</p>
         <p class="hint">Drag tiles to put them in order — the others make room as you move.</p>
-        <p class="hint">Make any shot bigger or smaller — it keeps its proportions; it is cropped only if you choose a shape. Shots drop, in order, into the highest place they fit, so rows break around big shots.${phone ? ' Shots you hide here stay on the desktop.' : ''}</p>${tray}`;
+        <p class="hint">Make any shot bigger or smaller — it keeps its proportions; it is cropped only if you choose a shape. Shots drop, in order, into the highest place they fit, so rows break around big shots.${phone ? ' Shots you hide here stay on the desktop.' : ''}</p>${extraTray}${tray}`;
       bindTray();
       return;
     }
@@ -1139,6 +1283,7 @@ function viewHome(wrap) {
         ${cropParts(`<img src="${esc(mediaUrl(c.m.type === 'video' ? c.m.poster : c.m.src))}" alt="" draggable="false">`)}</div>
       <p class="hint fehint"></p>
       <p class="ititle"><b>${esc(c.p.title)}</b><span>${i + 1} of ${list.length}${c.m.type === 'video' ? ' · clip' : ' · still'}</span></p>
+      ${offSite(t) ? `<p class="note hid"><b>${c.p.hidden ? 'This project is hidden' : 'This file is hidden'}</b>: not on the site. The tile keeps its place for when you show it again.${c.p.hidden ? '' : ' <button class="btn quiet" data-unhide>Show it again</button>'}</p>` : isNew(t) ? `<p class="note new"><b>New</b>: added ${draft ? `after the draft “${esc(draft.name)}” was saved` : 'since the last publish'}.</p>` : ''}
       <h3>${phone ? 'Size on phones' : 'Size'} <span class="szval" data-szval></span></h3>
       <input type="range" class="szrange" data-sz min="10" max="100" step="1">
       <div class="seg full sizes">${PRESETS.map(([key, l]) => `<button data-p="${key}" title="${key ? `${l} of the page width` : 'Automatic, by the shot’s shape'}">${l}</button>`).join('')}</div>
@@ -1152,7 +1297,7 @@ function viewHome(wrap) {
       <div class="seg full"><button data-mv="first" title="Move to the start">First</button><button data-mv="-1" title="Earlier (← key)">←</button><button data-mv="1" title="Later (→ key)">→</button><button data-mv="last" title="Move to the end">Last</button></div>
       <p style="margin-top:22px;display:flex;justify-content:space-between">
         <button class="btn quiet" data-desel>Done</button>
-        <button class="btn quiet danger" data-rm>${phone ? 'Hide on phones' : 'Remove from homepage'}</button></p>${tray}`;
+        <button class="btn quiet danger" data-rm>${phone ? 'Hide on phones' : 'Remove from homepage'}</button></p>${extraTray}${tray}`;
     bindTray();
     applyCrop($('.frameedit img', insp), shotRect(c.m));
     framing(t, c);
@@ -1173,10 +1318,12 @@ function viewHome(wrap) {
       const v = b.dataset.mv;
       moveTo(t, v === 'first' ? 0 : v === 'last' ? list.length - 1 : list.indexOf(t) + +v);
     }));
+    const un = $('[data-unhide]', insp);
+    if (un) un.onclick = () => { delete c.m.hidden; again(); toast('Shown again. Publish to put it on the site.', 4000); };
     $('[data-desel]', insp).onclick = () => { S.homeSel = null; lay(); inspector(); };
     $('[data-rm]', insp).onclick = () => {
       list.splice(list.indexOf(t), 1); tiles.get(t)?.el.remove(); tiles.delete(t); S.homeSel = null;
-      if (!phone) syncPhone();
+      if (!phone && S.site.homePhone) S.site.homePhone = S.site.homePhone.filter((x) => !(x.p === t.p && x.m === t.m));
       if (!list.length) render(); else update();
     };
   }
@@ -1185,14 +1332,12 @@ function viewHome(wrap) {
   inspector();
 
   // undo: remember the homepage as it was before each action (drag, size, shape, remove…)
-  const snap = () => JSON.stringify({ home: S.site.home, phone: S.site.homePhone ?? null, canvas: !!S.site.homeCanvas });
   const undoBtn = $('[data-undo]', el);
-  let before = null;
   const begin = () => { before = snap(); };
   const end = () => {
     if (before == null) return;
     const now = snap();
-    if (now !== before) { (S.homeUndo ||= []).push(before); if (S.homeUndo.length > 50) S.homeUndo.shift(); undoBtn.disabled = false; }
+    if (now !== before) { (S.homeUndo ||= []).push(before); if (S.homeUndo.length > 50) S.homeUndo.shift(); undoBtn.disabled = false; $('[data-draftnow]', el)?.replaceWith(draftNow()); }
     before = null;
   };
   const later = () => setTimeout(end, 0);
@@ -1206,6 +1351,7 @@ function viewHome(wrap) {
     S.site.home = o.home;
     if (o.phone) S.site.homePhone = o.phone; else delete S.site.homePhone;
     if (o.canvas) S.site.homeCanvas = true; else delete S.site.homeCanvas;
+    S.openDraft = o.open || {};
     S.homeSel = null; before = null;
     render(); toast('Undone.', 1500);
   };
@@ -1327,6 +1473,7 @@ function viewSettings(wrap) {
 /* ---------- start ---------- */
 async function localSite() {
   const r = await fetch('../content/site.json', { cache: 'no-cache' });
+  S.drafts = await fetch('../content/drafts.json', { cache: 'no-cache' }).then((x) => (x.ok ? x.json() : {})).then(tidyDrafts, () => tidyDrafts({}));
   return r.json();
 }
 

@@ -277,3 +277,29 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .strip .grip.a { margin-left: -12px; } .strip .grip:focus-visible { outline: 2px solid #4a8cff; outline-offset: 1px; }
 .trimmer .play { flex-wrap: wrap; margin-top: 14px; } .trimmer .play .spacer { flex: 1; } .trimmer .play [data-at] { min-width: 60px; }
 .trimmer dl { margin: 14px 0; flex-wrap: wrap; }
+
+/* drafts of the layout, and marks on tiles */
+.drafts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 14px; }
+.drafts > b { font-weight: 400; color: var(--mute); font-size: 12px; margin-right: 4px; }
+.drafts .dr { text-align: left; border: 1px solid var(--line); border-radius: 3px; background: var(--card); padding: 5px 11px; line-height: 1.25; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drafts .dr small { display: block; color: var(--mute); font-size: 11px; }
+.drafts .dr:hover { border-color: var(--fg); }
+.drafts .dr[aria-pressed="true"] { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
+.drafts [data-draftnow] { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
+.marks { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: center; font-size: 13px; margin: 0 0 14px; }
+.marks label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; color: var(--mute); }
+.marks input { width: auto; margin: 0; }
+.flag { font-size: 11px; font-weight: 500; line-height: 1; font-style: normal; display: inline-block; padding: 4px 7px; border-radius: 2px; color: #fff; white-space: nowrap; }
+.flag.hid { background: #b3261e; } .flag.new { background: #1f7a4d; }
+.ht .flag { position: absolute; z-index: 1; pointer-events: none; }
+.ht .flag.new { right: 6px; bottom: 6px; }
+.ht .flag.hid { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.ht.is-off { background: #2a2a28; }
+.ht.is-off img { opacity: .3; filter: grayscale(1); }
+.ht.is-off:not(.sel)::after { box-shadow: inset 0 0 0 2px #b3261e; }
+.ht.is-new:not(.sel)::after { box-shadow: inset 0 0 0 2px #1f7a4d; }
+.screen.phone .ht .flag { padding: 3px 5px; font-size: 9px; } .screen.phone .ht .flag.new { right: 4px; bottom: 4px; }
+.tray.fresh img { opacity: 1; } .tray .flag { position: absolute; left: 3px; top: 3px; padding: 2px 4px; font-size: 9px; z-index: 1; }
+.note { font-size: 12px; margin: 10px 0 0; padding: 8px 10px; border-left: 3px solid; background: var(--soft); }
+.note.hid { border-color: #b3261e; } .note.new { border-color: #1f7a4d; } .note b { font-weight: 500; }
+.note .btn { padding: 0; text-decoration: underline; }
