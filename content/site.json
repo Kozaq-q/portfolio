@@ -927,21 +927,6 @@
     },
     {
       "p": "sonny-boy",
-      "m": "mwusum1e6ow4",
-      "pos": [
-        0.69,
-        2.45937
-      ],
-      "w": 31,
-      "crop": [
-        0.103,
-        0,
-        0.8941,
-        1
-      ]
-    },
-    {
-      "p": "sonny-boy",
       "m": "mwusulv0j8ul",
       "pos": [
         0.39,
@@ -993,6 +978,10 @@
     {
       "p": "profundum",
       "m": "my7fhupj9oeu"
+    },
+    {
+      "p": "sonny-boy",
+      "m": "mwusuld2i0sm"
     }
   ],
   "homeCanvas": true,
@@ -1096,16 +1085,6 @@
       "m": "mwuseu46lx7x"
     },
     {
-      "p": "sonny-boy",
-      "m": "mwusum1e6ow4",
-      "crop": [
-        0.103,
-        0,
-        0.8941,
-        1
-      ]
-    },
-    {
       "p": "chocolate",
       "m": "mwut2q0qu4ur"
     },
@@ -1152,6 +1131,10 @@
     {
       "p": "profundum",
       "m": "my7fhupj9oeu"
+    },
+    {
+      "p": "sonny-boy",
+      "m": "mwusuld2i0sm"
     }
   ]
 }
