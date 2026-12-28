@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=95';
-import { FONTS } from './shell.js?v=95';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=99';
+import { FONTS } from './shell.js?v=99';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -219,7 +219,12 @@ const stage = 'IntersectionObserver' in window ? new IntersectionObserver((entri
 // (not while its tile is still fading in from the soft picture: that is work enough for the graphics)
 const canPlay = (v) => !covered && here.has(v) && v.readyState > 1 && !v.parentNode?.classList.contains('soft') && seen.get(v) > 0;
 let covered = false; // Projects or Contact is open on top of the page: its clips rest
-const cover = (on) => { covered = on; conduct(); if (!on) next(); };
+const cover = (on) => {
+  covered = on;
+  conduct();
+  if (on) [...loading.keys()].forEach(cancel); // the whole connection for what is on top; the rest resumes later
+  else next();
+};
 // phones that refuse to play by themselves allow it after a touch
 addEventListener('pointerup', () => { let n = 0; for (const v of here.keys()) if (v.dataset.refused) { delete v.dataset.refused; n++; } if (n) conduct(); });
 let cue = 0;
@@ -585,14 +590,15 @@ function previewWindow(box, projects) {
   const quiet = (o) => { o.full = false; o.layer.classList.remove('on'); o.video?.pause(); };
   // with a mouse, the others get ready quietly: their stills, then their clips one by one
   const ahead = () => {
-    if (!canHover || !isOpen || stills) return;
+    if (!isOpen) return;
     items.forEach((o) => o && still(o));
+    if (!canHover || stills) return; // phones fetch a clip only when it is asked for
     const at = items.indexOf(current), next = items.map((_, i) => items[(at + i) % items.length]).find((o) => o?.clip && !o.loading);
     if (next) load(next).then(ahead);
   };
   addEventListener('resize', () => { if (isOpen && current) { win.classList.add('still'); size(current); void win.offsetWidth; win.classList.remove('still'); } });
   return {
-    show: (i) => { clearTimeout(timer); timer = setTimeout(() => isOpen && show(items[i]), 90); }, // not for every name the mouse flies over
+    show: (i, now) => { clearTimeout(timer); timer = setTimeout(() => isOpen && show(items[i]), now ? 0 : 90); }, // not for every name the mouse flies over
     open: () => { isOpen = true; show(items.find(Boolean)); }, // the first project (phones never hover)
     close: () => {
       isOpen = false; current = null;
@@ -795,13 +801,38 @@ function chrome(site) {
       <ol>${listed(site).map((p, i) => `
         <li style="--i:${i}"><a href="${projectUrl(p.slug)}" data-i="${i}">${esc(p.title)}<small>${esc(kind(p))}</small></a></li>`).join('')}
       </ol>
-      <div class="preview"></div>
+      <div class="preview"><a class="go">Open project →</a></div>
     </div>`);
   const win = previewWindow(index.querySelector('.preview'), listed(site));
-  index.querySelectorAll('li a').forEach((a) => {
-    a.addEventListener('mouseenter', () => win.show(+a.dataset.i));
-    a.addEventListener('focus', () => win.show(+a.dataset.i));
+  const names = [...index.querySelectorAll('li a')], ol = index.querySelector('ol');
+  const goTo = index.querySelector('.go'); // for fingers: opens what the window shows
+  const mark = (i) => { names.forEach((a, k) => a.classList.toggle('on', k === i)); if (names[i]) goTo.href = names[i].href; };
+  const point = (i, now) => { mark(i); win.show(i, now); };
+  names.forEach((a, i) => {
+    a.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') point(i); });
+    a.addEventListener('focus', () => { if (a.matches(':focus-visible')) point(i); });
   });
+  // Fingers can't hover: touching a name, or sliding over the list, shows that project in the window.
+  // The name that is already shown opens on a tap, and so does the window.
+  let was = -1, byTouch = false;
+  const under = (e) => names.indexOf(document.elementFromPoint(e.clientX, e.clientY)?.closest('.sheet.index li a'));
+  ol.addEventListener('pointerdown', (e) => {
+    byTouch = e.pointerType !== 'mouse';
+    if (!byTouch) return;
+    was = names.findIndex((a) => a.classList.contains('on'));
+    const i = under(e);
+    if (i >= 0) point(i, true);
+  });
+  ol.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const i = under(e);
+    if (i >= 0 && !names[i].classList.contains('on')) { was = -1; point(i, true); }
+  });
+  ol.addEventListener('click', (e) => {
+    const i = names.indexOf(e.target.closest('a'));
+    if (byTouch && i >= 0 && i !== was) e.preventDefault(); // first tap: look; second: open
+  });
+  index.querySelector('.win').addEventListener('click', () => { const a = names.find((x) => x.classList.contains('on')); if (a) location.href = a.href; });
 
   const bio = (s.bio || '').split(/\n{2,}/).filter(Boolean).map((t) => `<p>${esc(t).replace(/\n/g, '<br>')}</p>`).join('');
   const fp = s.filmpolski ? (/^https?:/.test(s.filmpolski) ? s.filmpolski : `https://${s.filmpolski.replace(/^\/+/, '')}`) : '';
@@ -835,7 +866,7 @@ function chrome(site) {
     buttons.forEach((b) => (b.textContent = b.dataset.open === open ? 'Close' : b.dataset.open === 'index' ? 'Projects' : 'Contact'));
     document.body.classList.toggle('locked', !!open);
     cover(!!open);
-    if (open === 'index') win.open(); else win.close();
+    if (open === 'index') { was = 0; mark(0); win.open(); } else win.close();
   };
   buttons.forEach((b) => (b.onclick = () => set(b.dataset.open)));
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && open) set(open); });

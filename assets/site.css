@@ -197,12 +197,23 @@ a.cell:hover .label, a.cell:focus-visible .label { opacity: 1; transform: none; 
 /* the names come up one after another, quietly */
 .sheet.index li { animation: rise .55s cubic-bezier(.3, 0, .2, 1) both; animation-delay: calc(var(--i) * 35ms + 60ms); }
 @keyframes rise { from { opacity: 0; transform: translateY(7px); } }
-.sheet.index ol:hover a { color: var(--mute); }
-.sheet.index ol:hover a:hover { color: var(--fg); }
+@media (hover: hover) {
+  .sheet.index ol:hover a { color: var(--mute); }
+  .sheet.index ol:hover a:hover { color: var(--fg); }
+}
+/* fingers: the project in the window stands out and says how to open it */
+@media (hover: none) {
+  .sheet.index ol { touch-action: pan-x pinch-zoom; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .sheet.index li a { color: var(--mute); -webkit-tap-highlight-color: transparent; }
+  .sheet.index li a.on { color: var(--fg); }
+  .sheet.index .preview { place-items: end; } /* the window stands on one line, right above the link */
+  .sheet.index .preview .go { display: block; position: absolute; top: 100%; right: 0; padding: 10px 0 10px 24px; font-size: 13px; }
+}
 .preview { position: relative; height: var(--pv); }
 .preview { display: grid; place-items: center end; }
+.preview .go { display: none; }
 /* one window for all projects: it glides between their proportions, the clips fade inside it */
-.win { position: relative; overflow: hidden; opacity: 0; transform: translateY(10px);
+.win { position: relative; overflow: hidden; cursor: pointer; opacity: 0; transform: translateY(10px);
   transition: width .7s cubic-bezier(.45, 0, .2, 1), height .7s cubic-bezier(.45, 0, .2, 1), opacity .45s cubic-bezier(.45, 0, .4, 1), transform .7s cubic-bezier(.3, 0, .2, 1); }
 .win.on { opacity: 1; transform: none; }
 .win.still { transition: none; }
