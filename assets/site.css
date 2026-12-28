@@ -90,9 +90,16 @@ body.locked .bar { mix-blend-mode: normal; color: var(--fg); }
 #app > main { transition: opacity .6s cubic-bezier(.45, 0, .4, 1); }
 #app > main.arriving { opacity: 0; }
 /* before the still arrives: the shot softly out of focus with film grain, painted as one picture */
-.frame > .soft { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
+.frame > canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
+/* Pulling focus: the still takes the place of the soft picture while equally soft, then its blur runs
+   down to nothing. Never two different pictures on top of each other (that looks like bad quality),
+   and the grain stays on top until the picture is almost sharp. */
+.frame.soft > img { filter: blur(var(--blur, 10px)); }
+.frame.soft > img.ready { filter: blur(0); transition: opacity .3s linear, filter 1.5s cubic-bezier(.45, 0, .35, 1) .2s; }
+.frame > .grain { z-index: 2; pointer-events: none; transition: opacity .7s ease-in-out 1s; }
+.frame > img.ready ~ .grain { opacity: 0; }
 .frame > video { z-index: 0; opacity: 1; transition: none; }
-.frame > video.live { z-index: 2; animation: clip-in .9s cubic-bezier(.45, 0, .4, 1); }
+.frame > video.live { z-index: 3; animation: clip-in .9s cubic-bezier(.45, 0, .4, 1); }
 @keyframes clip-in { from { opacity: 0; } }
 
 /* ---------- wall: justified rows, edge to edge ---------- */

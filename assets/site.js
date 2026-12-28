@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=81';
-import { FONTS } from './shell.js?v=81';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=83';
+import { FONTS } from './shell.js?v=83';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -235,7 +235,49 @@ const save = () => { try { sessionStorage.setItem('most', most); } catch {} };
 /* ---------- the soft picture shown until the still arrives ----------
    Blur and grain are painted into one canvas, off screen, and only the finished picture is shown.
    (As layers of CSS they appeared one after another, and kept the graphics busy.) */
-let grain = null, haze = null;
+let specks = null, haze = null;
+// Film grain as a see-through layer of light and dark specks. It lies on top of the picture and stays
+// there while the picture comes into focus. Strength follows the brightness under it (what the
+// 'overlay' blend does), so blacks stay black, without making the browser blend it on every frame.
+const GRAIN = 0.165;
+function grainLayer(low, lw, lh, W, H) {
+  if (!specks) {
+    const n = noise(256, 256, 210, true).getContext('2d').getImageData(0, 0, 256, 256).data;
+    specks = [255, 0].map((tone) => {
+      const c = document.createElement('canvas'); c.width = c.height = 256;
+      const x = c.getContext('2d'), d = x.createImageData(256, 256);
+      for (let i = 0; i < n.length; i += 4) {
+        const g = (n[i] / 255) * 2 - 1;
+        d.data[i] = d.data[i + 1] = d.data[i + 2] = tone;
+        d.data[i + 3] = 255 * GRAIN * Math.max(0, tone ? g : -g);
+      }
+      x.putImageData(d, 0, 0);
+      return c;
+    });
+  }
+  const layer = (tone, k) => {
+    const m = document.createElement('canvas'); m.width = lw; m.height = lh;
+    const mx = m.getContext('2d'), d = mx.createImageData(lw, lh);
+    for (let i = 0; i < low.length; i += 4) {
+      const b = Math.min(0.98, Math.max(0.02, (low[i] * 0.3 + low[i + 1] * 0.59 + low[i + 2] * 0.11) / 255));
+      d.data[i + 3] = 255 * Math.min(1, tone ? b / (1 - b) : (1 - b) / b);
+    }
+    mx.putImageData(d, 0, 0);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    x.fillStyle = x.createPattern(specks[k], 'repeat');
+    x.fillRect(0, 0, W, H);
+    x.globalCompositeOperation = 'destination-in';
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(m, 0, 0, W, H);
+    return c;
+  };
+  const out = layer(255, 0);
+  out.getContext('2d').globalCompositeOperation = 'source-over';
+  out.getContext('2d').drawImage(layer(0, 1), 0, 0);
+  out.className = 'grain';
+  return out;
+}
 function noise(w, h, spread, fine) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const x = c.getContext('2d'), d = x.createImageData(w, h);
@@ -290,16 +332,17 @@ async function paintSoft(img, tiny) {
   const o = out.getContext('2d');
   o.imageSmoothingQuality = 'high';
   o.drawImage(a, 0, 0, out.width, out.height);
-  grain ||= noise(256, 256, 210, true);
   haze ||= noise(7, 5, 150);
   o.globalCompositeOperation = 'overlay';
   o.globalAlpha = 0.09;
   o.drawImage(haze, 0, 0, out.width, out.height);
-  o.globalAlpha = 0.165;
-  o.fillStyle = o.createPattern(grain, 'repeat');
-  o.fillRect(0, 0, out.width, out.height);
   out.className = 'soft';
-  if (!img.classList.contains('ready')) f.prepend(out);
+  const grain = grainLayer(d.data, w, h, out.width, out.height);
+  if (img.classList.contains('ready')) return;
+  // the still starts exactly as much out of focus as this picture, see site.css
+  f.style.setProperty('--blur', `${(box.width * 0.0135).toFixed(1)}px`);
+  f.prepend(out);
+  img.after(grain);
 }
 
 /* ---------- stills: the ones on screen load first, before any clip, and try again if they fail */
@@ -312,7 +355,7 @@ const near = 'IntersectionObserver' in window ? new IntersectionObserver((entrie
 /* What a visitor sees is one calm sequence, and each step waits until the one before it is over:
    the page fades in with its soft pictures already painted → the stills on screen sharpen together
    → the clips come to life. */
-const FADE = 1200;            // ms from soft to sharp, same as in site.css
+const FADE = 1700;            // ms from soft to sharp, same as in site.css
 const TOGETHER = 2500;        // ms the first stills wait for each other
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const nextFrame = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), wait(120)]);
@@ -360,13 +403,14 @@ async function sharpen(img) {
   await opened;
   if (mine) await allFirst;
   await nextFrame();
-  const done = new Promise((r) => img.addEventListener('transitionend', r, { once: true }));
+  const last = f?.classList.contains('soft') ? 'filter' : 'opacity';
+  const done = new Promise((r) => img.addEventListener('transitionend', (e) => { if (e.propertyName === last) r(); }));
   img.classList.add('ready');
   await Promise.race([done, wait(FADE * 2)]); // really over, not just by the clock:
   for (let i = 0; i < 20 && f?.offsetWidth && getComputedStyle(img).opacity < 0.99; i++) await wait(300);
   await (clearing = clearing.then(() => wait(60)));
   f?.classList.remove('soft');
-  f?.querySelector('canvas.soft')?.remove();
+  f?.querySelectorAll('canvas').forEach((c) => c.remove());
   if (mine) wait(150).then(settled);
   conduct();
 }
