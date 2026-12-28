@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=89';
-import { FONTS } from './shell.js?v=89';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=90';
+import { FONTS } from './shell.js?v=90';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -120,7 +120,8 @@ function next() {
   soon = setTimeout(() => {
     if (pending.size || covered) return; // stills first; the last one to arrive calls next() again
     const queue = [...wanted].filter((v) => !loading.has(v) && !here.has(v) && tries(v) < 2 && sizes.get(v) > 0);
-    queue.sort((a, b) => tries(a) - tries(b) || sizes.get(a) - sizes.get(b));
+    const lead = (v) => (v.closest('.hero') ? 0 : 1); // on a project page the opening clip comes first
+    queue.sort((a, b) => tries(a) - tries(b) || lead(a) - lead(b) || sizes.get(a) - sizes.get(b));
     queue.slice(0, Math.max(0, lanes - loading.size)).forEach(start);
   }, 150);
 }
@@ -153,18 +154,36 @@ function openClip(v) {
   // if playing isn't allowed (e.g. Low Power Mode) the still simply stays
   const go = () => conduct();
   if (v.hasAttribute('src')) return go();
-  // start from the moment of the still (Studio takes it half a second in)
-  v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); }, { once: true });
+  v.addEventListener('loadedmetadata', () => { v.currentTime = stillAt(v); }, { once: true });
   v.addEventListener('seeked', go, { once: true });
-  // step in front of the still only when a picture has really been drawn
-  const live = () => { if (here.has(v)) v.classList.add('live'); };
-  v.addEventListener('timeupdate', function moving() {
-    if (v.paused || v.seeking || v.readyState < 3) return;
-    v.removeEventListener('timeupdate', moving);
-    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(live); else live();
-  });
   v.src = here.get(v).url;
   v.load();
+}
+const stillAt = (v) => Math.min(0.5, (v.duration || 1) / 3); // Studio takes the still at this moment
+const framed = (v) => Promise.race([ // a picture has really been drawn
+  new Promise((r) => (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(r) : v.addEventListener('timeupdate', r, { once: true }))), wait(500)]);
+/* The handover from still to clip must not show. Browsers also give films slightly different colours
+   than photos. So the clip stands on the very frame of the still while it fades in, motionless,
+   and only then starts to move. */
+const MELT = 600; // ms, same as clip-in in site.css
+async function standOnStill(v) {
+  v.pause();
+  const back = new Promise((r) => v.addEventListener('seeked', r, { once: true }));
+  const drawn = framed(v);
+  v.currentTime = stillAt(v);
+  await Promise.race([Promise.all([back, drawn]), wait(700)]);
+}
+async function introduce(v) {
+  v.dataset.intro = '1';
+  try {
+    await v.play(); // phones draw nothing before a clip was told to play once
+    await framed(v);
+    await standOnStill(v);
+    if (here.has(v)) v.classList.add('live');
+    await wait(MELT);
+  } catch (e) { if (e.name === 'NotAllowedError') v.dataset.refused = '1'; } // e.g. Low Power Mode: the still stays
+  delete v.dataset.intro;
+  conduct();
 }
 // near the screen: fetch it and get it ready
 function want(v, on) {
@@ -180,6 +199,8 @@ function want(v, on) {
 const io = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
   for (const e of entries) want(e.target, e.isIntersecting);
 }, { rootMargin: '40% 0px' }) : null;
+
+const live = (v) => v.classList.contains('live');
 
 /* Playing is a second matter. Every device can decode only so many clips at once; one too many and
    ALL of them stutter. So only clips really on screen play, and the page keeps count of dropped
@@ -205,12 +226,13 @@ let cue = 0;
 function conduct() {
   const all = [...here.keys()].filter((v) => canPlay(v) && !v.dataset.refused).sort((a, b) => (seen.get(b) || 0) - (seen.get(a) || 0));
   const now = new Set(all.slice(0, most));
-  for (const v of here.keys()) if (!now.has(v) && !v.paused) v.pause();
+  for (const v of here.keys()) if (!now.has(v) && !v.paused && !v.dataset.intro) v.pause();
   // start them one after another, the biggest first: starting all at once makes each of them stumble
-  const first = all.find((v) => now.has(v) && v.paused);
+  const first = all.find((v) => now.has(v) && v.paused && !v.dataset.intro);
   clearTimeout(cue);
   if (!first) return;
-  first.play().catch((e) => { if (e.name === 'NotAllowedError') first.dataset.refused = '1'; }); // e.g. Low Power Mode: the still stays
+  if (!live(first)) introduce(first);
+  else first.play().catch((e) => { if (e.name === 'NotAllowedError') first.dataset.refused = '1'; });
   cue = setTimeout(conduct, 180);
 }
 const before = new WeakMap();
@@ -511,8 +533,7 @@ function previewWindow(box, projects) {
     const v = it.video = document.createElement('video');
     v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
     v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
-    // start from the moment of the still (Studio takes it half a second in)
-    v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); }, { once: true });
+    v.addEventListener('loadedmetadata', () => { v.currentTime = stillAt(v); }, { once: true });
     v.addEventListener('canplaythrough', () => ok(true), { once: true }); // enough of it to run without a stop
     v.addEventListener('error', () => { it.clip = false; ok(false); }, { once: true });
     v.src = src(it.m.src);
@@ -553,14 +574,12 @@ function previewWindow(box, projects) {
     if (!await playing) return;
     await after(Math.max(0, MORPH + 150 - (performance.now() - shown))); // let the window arrive first
     if (!here()) return;
-    // it has been running behind the still: back to the still's frame, so nothing jumps
-    const v = it.video;
-    v.pause();
-    const back = new Promise((r) => v.addEventListener('seeked', r, { once: true }));
-    v.currentTime = Math.min(0.5, (v.duration || 1) / 3);
-    await Promise.race([back, after(600)]);
+    const v = it.video; // it has been running behind the still: back to the still's frame, melt in, then move
+    await standOnStill(v);
     if (!here()) return;
     v.classList.add('seen');
+    await after(MELT);
+    if (!here()) return;
     v.play().catch(() => {});
   }
   const quiet = (o) => { o.full = false; o.layer.classList.remove('on'); o.video?.pause(); };

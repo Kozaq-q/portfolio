@@ -99,7 +99,7 @@ body.locked .bar { mix-blend-mode: normal; color: var(--fg); }
 .frame > .grain { z-index: 2; pointer-events: none; transition: opacity 1.2s cubic-bezier(.5, 0, .5, 1) .4s; }
 .frame > img.ready ~ .grain { opacity: 0; }
 .frame > video { z-index: 0; opacity: 1; transition: none; }
-.frame > video.live { z-index: 3; animation: clip-in .9s cubic-bezier(.45, 0, .4, 1); }
+.frame > video.live { z-index: 3; animation: clip-in .6s cubic-bezier(.4, 0, .6, 1); }
 @keyframes clip-in { from { opacity: 0; } }
 
 /* ---------- wall: justified rows, edge to edge ---------- */
@@ -211,7 +211,7 @@ a.cell:hover .label, a.cell:focus-visible .label { opacity: 1; transform: none; 
 .win img, .win video { position: absolute; left: -1px; top: -1px; width: calc(100% + 2px); height: calc(100% + 2px); object-fit: cover; } /* 1px over the edge: some clips have a dark outline */
 .win video { opacity: 0; }
 .win video.seen { opacity: 1; }
-.win img + video { transition: opacity .8s cubic-bezier(.45, 0, .4, 1); }
+.win img + video { transition: opacity .6s cubic-bezier(.4, 0, .6, 1); }
 
 /* contact: small type, a lot of air, one portrait */
 .sheet.info .wrap {
