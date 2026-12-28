@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=76';
-import { FONTS } from './shell.js?v=76';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=79';
+import { FONTS } from './shell.js?v=79';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -139,6 +139,8 @@ function tidy() {
   }
 }
 function play(v) {
+  // fetching is quiet, but opening a clip wakes the video decoder: not while the stills are sharpening
+  if (!isSettled && !v.dataset.asked) { calmDown.then(() => { if (wanted.has(v)) play(v); }); return; }
   // if playing isn't allowed (e.g. Low Power Mode) the still simply stays
   const go = () => conduct();
   if (v.hasAttribute('src')) return go();
@@ -313,7 +315,8 @@ const allFirst = new Promise((r) => { together = r; });
 
 // tiles further down are painted when the first screen has settled, or as soon as someone scrolls
 let settled;
-const calmDown = new Promise((r) => { settled = r; });
+let isSettled = false;
+const calmDown = new Promise((r) => { settled = () => { isSettled = true; r(); }; });
 
 async function arrive(main) {
   const within = (screens) => [...main.querySelectorAll('.frame.soft > img')].filter((i) => {
@@ -322,8 +325,9 @@ async function arrive(main) {
   });
   const seenNow = within(1);
   first = new Set(seenNow);
-  if (!first.size) together();
-  allFirst.then(() => wait(FADE + 400)).then(settled);
+  if (!first.size) { together(); opened.then(settled); }
+  // (sharpen() calls settled() when the first stills are really done; this is only the safety net)
+  Promise.all([allFirst, opened]).then(() => wait(FADE * 3)).then(settled);
   addEventListener('scroll', settled, { once: true, passive: true });
   await Promise.race([Promise.all(within(2.5).map((i) => soften(i, i.tiny))), wait(1500)]);
   await nextFrame();
@@ -351,6 +355,7 @@ async function sharpen(img) {
   for (let i = 0; i < 20 && f?.offsetWidth && getComputedStyle(img).opacity < 0.99; i++) await wait(300);
   f?.classList.remove('soft');
   f?.querySelector('canvas.soft')?.remove();
+  if (mine) settled();
   conduct();
 }
 function still(img, url, tiny) {
