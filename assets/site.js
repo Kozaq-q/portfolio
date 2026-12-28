@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=90';
-import { FONTS } from './shell.js?v=90';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=94';
+import { FONTS } from './shell.js?v=94';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -166,11 +166,11 @@ const framed = (v) => Promise.race([ // a picture has really been drawn
    than photos. So the clip stands on the very frame of the still while it fades in, motionless,
    and only then starts to move. */
 const MELT = 600; // ms, same as clip-in in site.css
-async function standOnStill(v) {
+async function standOnStill(v, at = stillAt(v)) {
   v.pause();
   const back = new Promise((r) => v.addEventListener('seeked', r, { once: true }));
   const drawn = framed(v);
-  v.currentTime = stillAt(v);
+  v.currentTime = at;
   await Promise.race([Promise.all([back, drawn]), wait(700)]);
 }
 async function introduce(v) {
@@ -603,6 +603,180 @@ function previewWindow(box, projects) {
   };
 }
 
+/* ---------- enlarging a shot: a window over the project page ----------
+   The shot grows out of its own place on the page, and a clip goes on from the moment it was at.
+   There is one box; going to the next shot it glides to the new proportions while the pictures melt.
+   list: [{ m, f }], the shots of the page in order, each with its frame. */
+function enlargeable(list) {
+  list.forEach(({ f }, i) => {
+    f.classList.add('zoomable');
+    f.tabIndex = 0;
+    f.setAttribute('role', 'button');
+    f.setAttribute('aria-label', `Enlarge shot ${i + 1} of ${list.length}`);
+    f.addEventListener('click', () => openViewer(list, i));
+    f.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openViewer(list, i); } });
+  });
+}
+function openViewer(list, start) {
+  const EASE = 'cubic-bezier(.4, 0, .15, 1)', GROW = REDUCED ? 1 : 480, SWAP = REDUCED ? 1 : 450; // ms, SWAP as in site.css
+  const el = h(`<dialog class="viewer" tabindex="-1" aria-label="Enlarged shot">
+      <div class="vbox"></div>
+      <button class="vclose">Close</button>
+      ${list.length > 1 ? '<button class="vprev" aria-label="Previous shot">←</button><button class="vnext" aria-label="Next shot">→</button><span class="vcount" aria-live="polite"></span>' : ''}
+    </dialog>`);
+  const box = el.querySelector('.vbox');
+  let at = -1, closing = false, layer = null;
+
+  const fit = (r) => {
+    const phone = innerWidth <= PHONE, W = innerWidth - (phone ? 32 : 144), H = innerHeight - (phone ? 128 : 112);
+    const w = Math.min(W, H * r);
+    return [Math.round(w), Math.round(w / r)];
+  };
+  const size = () => { const [w, hh] = fit(list[at].m.ratio || 1.5); box.style.width = `${w}px`; box.style.height = `${hh}px`; };
+  const tileClip = (i) => list[i].f.querySelector('video.live');
+
+  // what the tile shows right now, as a picture to start from
+  function picture(i) {
+    const v = tileClip(i);
+    if (v && v.readyState > 1) {
+      const c = document.createElement('canvas');
+      c.width = v.videoWidth; c.height = v.videoHeight;
+      c.getContext('2d').drawImage(v, 0, 0);
+      return { still: c, time: v.currentTime };
+    }
+    const img = new Image();
+    img.alt = ''; img.src = posterOf(list[i].m);
+    return { still: img, time: null };
+  }
+  async function clip(i, into, time) {
+    const { m, f } = list[i];
+    const v = document.createElement('video');
+    v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
+    v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
+    const ready = new Promise((r) => v.addEventListener('canplay', r, { once: true }));
+    v.addEventListener('error', () => { if (v.src !== src(m.src)) v.src = src(m.src); }, { once: true });
+    v.src = here.get(f.querySelector('video'))?.url || src(m.src); // already fetched for the page, or streamed
+    into.append(v);
+    const mine = () => layer === into && !closing;
+    await ready;
+    if (!mine()) return;
+    try {
+      await v.play();
+      await framed(v);
+      if (!mine()) return;
+      await standOnStill(v, time ?? stillAt(v));
+      if (!mine()) return;
+      v.classList.add('seen');
+      await wait(250);
+      if (mine()) await v.play();
+    } catch {} // not allowed to play: the still stays
+  }
+  function show(i, first) {
+    at = (i + list.length) % list.length;
+    const old = layer, { still, time } = picture(at);
+    layer = document.createElement('div');
+    layer.append(still);
+    box.append(layer);
+    size();
+    if (!first) {
+      const r = list[at].f.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > innerHeight) list[at].f.scrollIntoView({ block: 'center' });
+    }
+    if (first) layer.classList.add('on');
+    else {
+      const mine = layer;
+      const go = () => { void mine.offsetWidth; mine.classList.add('on'); };
+      if (still.decode) Promise.race([still.decode().catch(() => {}), wait(600)]).then(go); else go();
+      setTimeout(() => { if (old) { old.querySelector('video')?.pause(); old.remove(); } }, SWAP + 650);
+    }
+    if (list[at].m.type === 'video') clip(at, layer, time);
+    const n = el.querySelector('.vcount');
+    if (n) n.textContent = `${at + 1} / ${list.length}`;
+    for (const d of [1, -1]) { const p = posterOf(list[(at + d + list.length) % list.length].m); if (p) new Image().src = p; } // neighbours
+  }
+  const step = (d) => { if (list.length > 1 && !closing) show(at + d); };
+
+  // from the tile's place to the middle, and back
+  const move = (f, back) => {
+    const held = box.style.transform || 'none';
+    box.style.transform = '';
+    const a = f.getBoundingClientRect(), b = box.getBoundingClientRect();
+    if (!a.width || a.bottom < 0 || a.top > innerHeight) return null;
+    const from = { transform: `translate(${a.left + a.width / 2 - b.left - b.width / 2}px, ${a.top + a.height / 2 - b.top - b.height / 2}px) scale(${a.width / b.width})` };
+    const to = { transform: held };
+    return box.animate(back ? [to, from] : [from, to], { duration: back ? GROW * 0.8 : GROW, easing: EASE, fill: back ? 'forwards' : 'none' });
+  };
+  async function close(fromHistory) {
+    if (closing) return;
+    closing = true;
+    if (!fromHistory && history.state?.viewer) history.back();
+    const v = layer?.querySelector('video.seen'), tile = tileClip(at);
+    v?.pause();
+    if (v && tile) tile.currentTime = v.currentTime; // the page goes on from here
+    el.classList.remove('open');
+    const f = list[at].f, run = move(f, true);
+    if (!run) box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, fill: 'forwards' });
+    await Promise.race([run ? run.finished : wait(260), wait(700)]);
+    removeEventListener('popstate', onBack);
+    removeEventListener('resize', size);
+    document.documentElement.classList.remove('viewing');
+    el.close(); el.remove();
+    history.scrollRestoration = 'auto';
+    cover(false);
+    f.focus({ preventScroll: true });
+  }
+  const onBack = () => close(true); // the phone's Back button closes the window, not the page
+
+  el.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  el.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); });
+  el.querySelector('.vprev')?.addEventListener('click', (e) => { e.stopPropagation(); step(-1); });
+  el.querySelector('.vnext')?.addEventListener('click', (e) => { e.stopPropagation(); step(1); });
+  // fingers: the shot follows a little; sideways goes to the next one (round and round), down or up closes
+  let down = null, swiped = false;
+  const letGo = () => {
+    if (box.style.transform) box.animate([{ transform: box.style.transform }, { transform: 'none' }], { duration: 320, easing: EASE });
+    box.style.transform = '';
+    down = null;
+  };
+  el.addEventListener('pointerdown', (e) => {
+    swiped = false;
+    if (!e.isPrimary) return letGo(); // a second finger: pinching, not swiping
+    down = e.pointerType === 'mouse' ? null : [e.clientX, e.clientY];
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!down || closing) return;
+    const dx = e.clientX - down[0], dy = e.clientY - down[1];
+    box.style.transform = Math.abs(dx) > Math.abs(dy) ? `translateX(${dx * 0.45}px)` : `translateY(${dy * 0.45}px)`;
+  });
+  el.addEventListener('pointerup', (e) => {
+    if (!down || !e.isPrimary) return;
+    const dx = e.clientX - down[0], dy = e.clientY - down[1];
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { swiped = true; letGo(); step(dx < 0 ? 1 : -1); }
+    else if (Math.abs(dy) > 70) { swiped = true; down = null; close(); }
+    else { swiped = Math.hypot(dx, dy) > 10; letGo(); }
+  });
+  el.addEventListener('pointercancel', letGo);
+  // a click beside the shot goes back to the project; on the shot itself it does nothing
+  el.addEventListener('click', (e) => {
+    if (!swiped && (!box.contains(e.target) || e.target.closest('.vclose'))) close();
+    swiped = false;
+  });
+
+  document.body.append(el);
+  document.documentElement.classList.add('viewing');
+  cover(true); // the clips of the page rest
+  el.showModal();
+  el.focus({ preventScroll: true }); // the window itself, not its first button
+  history.scrollRestoration = 'manual'; // the page stays at the shot you closed
+  history.pushState({ viewer: 1 }, '');
+  addEventListener('popstate', onBack);
+  addEventListener('resize', size);
+  box.classList.add('steady');
+  show(start, true);
+  move(list[start].f);
+  requestAnimationFrame(() => { el.classList.add('open'); box.classList.remove('steady'); });
+}
+
 /* ---------- header + overlays ---------- */
 function chrome(site) {
   const s = site.settings;
@@ -740,6 +914,7 @@ function project(site, main) {
   if (p.journal) return journal(p, main);
   const first = coverOf(p);
   const rest = (p.media || []).filter((m) => m !== first);
+  const shots = []; // everything on this page that can be enlarged, in order
   const crew = (p.crew || []).filter((c) => c.role || c.name);
 
   if (first) {
@@ -750,6 +925,7 @@ function project(site, main) {
     f.style.width = `min(100%, calc((${CSS.supports('height', '100svh') ? '100svh' : '100vh'} - var(--hero-gap)) * ${first.ratio || 16 / 9}))`;
     hero.append(f);
     main.append(hero);
+    shots.push({ m: first, f });
   }
 
   main.append(h(`
@@ -784,8 +960,11 @@ function project(site, main) {
     const w = document.createElement('div');
     w.className = 'wall';
     main.append(w);
-    mountWall(w, rest.map((m) => cell(m, p, false)));
+    const cells = rest.map((m) => cell(m, p, false));
+    cells.forEach((c, k) => shots.push({ m: rest[k], f: c.el.querySelector('.frame') }));
+    mountWall(w, cells);
   }
+  enlargeable(shots);
 }
 
 // photo journal: photos that belong to no film; just the title and the photos
@@ -799,7 +978,9 @@ function journal(p, main) {
   const w = document.createElement('div');
   w.className = 'wall';
   main.append(w);
-  mountWall(w, p.media.map((m) => { const c = cell(m, p, false); c.el.id = m.id; return c; }));
+  const cells = p.media.map((m) => { const c = cell(m, p, false); c.el.id = m.id; return c; });
+  mountWall(w, cells);
+  enlargeable(cells.map((c, k) => ({ m: p.media[k], f: c.el.querySelector('.frame') })));
   // opened from a homepage tile: bring that photo into view once the wall is laid out
   const id = decodeURIComponent(location.hash.slice(1));
   if (id) {
