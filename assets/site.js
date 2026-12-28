@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=83';
-import { FONTS } from './shell.js?v=83';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=84';
+import { FONTS } from './shell.js?v=84';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -235,7 +235,7 @@ const save = () => { try { sessionStorage.setItem('most', most); } catch {} };
 /* ---------- the soft picture shown until the still arrives ----------
    Blur and grain are painted into one canvas, off screen, and only the finished picture is shown.
    (As layers of CSS they appeared one after another, and kept the graphics busy.) */
-let specks = null, haze = null;
+let specks = null;
 // Film grain as a see-through layer of light and dark specks. It lies on top of the picture and stays
 // there while the picture comes into focus. Strength follows the brightness under it (what the
 // 'overlay' blend does), so blacks stay black, without making the browser blend it on every frame.
@@ -332,10 +332,6 @@ async function paintSoft(img, tiny) {
   const o = out.getContext('2d');
   o.imageSmoothingQuality = 'high';
   o.drawImage(a, 0, 0, out.width, out.height);
-  haze ||= noise(7, 5, 150);
-  o.globalCompositeOperation = 'overlay';
-  o.globalAlpha = 0.09;
-  o.drawImage(haze, 0, 0, out.width, out.height);
   out.className = 'soft';
   const grain = grainLayer(d.data, w, h, out.width, out.height);
   if (img.classList.contains('ready')) return;
@@ -355,7 +351,7 @@ const near = 'IntersectionObserver' in window ? new IntersectionObserver((entrie
 /* What a visitor sees is one calm sequence, and each step waits until the one before it is over:
    the page fades in with its soft pictures already painted → the stills on screen sharpen together
    → the clips come to life. */
-const FADE = 1700;            // ms from soft to sharp, same as in site.css
+const FADE = 1600;            // ms from soft to sharp, same as in site.css
 const TOGETHER = 2500;        // ms the first stills wait for each other
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const nextFrame = () => Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), wait(120)]);
