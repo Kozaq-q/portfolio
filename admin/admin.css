@@ -99,8 +99,8 @@ h3 { font-size: 12px; font-weight: 400; color: var(--mute); margin: 18px 0 8px; 
 .screen.phone { width: 320px; margin: 0 auto; border: 9px solid #1b1b1a; border-radius: 34px; }
 .sbar { position: absolute; inset: 0 0 auto 0; z-index: 3; display: flex; justify-content: space-between; color: #fff; mix-blend-mode: difference; pointer-events: none; white-space: nowrap; }
 .sbar i { display: inline-block; width: 1.8em; }
-.sfoot { letter-spacing: -.02em; line-height: 1.02; }
-.sfoot span { display: block; max-width: 16ch; }
+.sfoot { line-height: 1.4; }
+.sfoot span { display: block; white-space: nowrap; }
 .fold { position: absolute; left: 0; right: 0; z-index: 2; border-top: 1px dashed rgba(255,255,255,.9); mix-blend-mode: difference; pointer-events: none; }
 .fold span { position: absolute; right: 8px; top: 3px; font-size: 10px; color: #fff; }
 .fold[hidden] { display: none; }

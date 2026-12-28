@@ -1,9 +1,9 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=80';
-import { openSlim } from './slim.js?v=80';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=80';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=81';
+import { openSlim } from './slim.js?v=81';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=81';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -772,7 +772,7 @@ function viewHome(wrap) {
     // the header, footer and the fold, scaled like the page
     const pad = (phone ? 16 : 32) * k;
     sbar.style.cssText = `padding:${(phone ? 16 : 22) * k}px ${pad}px;font-size:${(phone ? 14 : 15) * k}px`;
-    sfoot.style.cssText = `padding:${72 * k}px ${pad}px ${40 * k}px;font-size:${Math.min(54, Math.max(26, vp.vw * 0.034)) * k}px`;
+    sfoot.style.cssText = `padding:${22 * k}px ${pad}px;font-size:${13 * k}px`;
     fold.style.top = `${vp.vh * k}px`;
     fold.hidden = hw.offsetHeight < vp.vh * k;
     $('[data-scale]', el).textContent = `Screen ${vp.vw} × ${vp.vh} shown at ${Math.round(k * 100)}%`;

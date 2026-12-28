@@ -122,11 +122,11 @@ a.cell:hover .label, a.cell:focus-visible .label { opacity: 1; transform: none; 
 @container (max-width: 150px) { .label { display: none; } }
 
 .foot {
-  display: flex; justify-content: space-between; align-items: end; gap: 24px;
-  padding: 72px var(--pad) 40px;
+  display: flex; justify-content: space-between; align-items: baseline; gap: 20px;
+  padding: 22px var(--pad); font-size: 13px; line-height: 1.4;
 }
-.foot .line { font-family: var(--display); font-size: clamp(26px, 3.4vw, 54px); line-height: 1.02; letter-spacing: calc(-.025em * var(--trk)); max-width: 16ch; }
-.foot .contact { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; color: var(--mute); }
+.foot .line { white-space: nowrap; }
+.foot .contact { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 20px; text-align: right; color: var(--mute); }
 .foot .contact a:hover { color: var(--fg); }
 
 /* ---------- project page ---------- */
@@ -246,8 +246,7 @@ a.cell:hover .label, a.cell:focus-visible .label { opacity: 1; transform: none; 
   .sheet.info .wrap { grid-template-columns: 1fr; grid-template-rows: auto auto; gap: 0; align-content: space-between; }
   .portrait { grid-column: 1; grid-row: 1; width: 64%; margin-left: auto; padding: 8px 0 40px; }
   .sheet.info .text, .sheet.info .nophoto .text { grid-column: 1; grid-row: 2; max-width: none; }
-  .foot { flex-direction: column; align-items: flex-start; padding-top: 48px; }
-  .foot .contact { align-items: flex-start; }
+  .foot { padding: 18px var(--pad); font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
