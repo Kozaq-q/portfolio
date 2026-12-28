@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=68';
-import { FONTS } from './shell.js?v=68';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=70';
+import { FONTS } from './shell.js?v=70';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -32,6 +32,9 @@ export function embedUrl(link, autoplay = true) {
   if (m) return `https://www.youtube-nocookie.com/embed/${m[1]}?autoplay=${a}&rel=0`;
   return link;
 }
+
+export const canEmbed = (link) => /^https:\/\/(player\.vimeo\.com|www\.youtube-nocookie\.com)\//.test(embedUrl(link));
+const webLink = (link) => (/^https?:\/\//i.test(link) ? link : `https://${String(link).replace(/^[a-z]+:|^\/+/i, '')}`);
 
 /* ---------- media: stills first, clips once they have loaded ----------
    Every frame shows its still while the page fetches its clip in the background. Only a clip that
@@ -531,10 +534,19 @@ function project(site, main) {
     </section>`));
 
   if (p.film) {
-    const btn = h(`<button class="film facade" aria-label="Watch ${esc(p.title)}">
-        ${first ? `<img src="${esc(posterOf(first))}" alt="" class="ready">` : ''}
-        <span class="play">Watch here</span></button>`);
-    btn.onclick = () => btn.replaceWith(h(`<div class="film"><iframe src="${esc(embedUrl(p.film))}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe></div>`));
+    const still = first ? `<img src="${esc(posterOf(first))}" alt="" class="ready">` : '';
+    const inner = `${still}<span class="play">Watch here</span>`;
+    // Vimeo and YouTube play right here; other sites don't let themselves be shown inside a page
+    // (it stays black), so they open in a new tab
+    const here = canEmbed(p.film);
+    const btn = h(here ? `<button class="film facade" aria-label="Watch ${esc(p.title)}">${inner}</button>`
+      : `<a class="film facade" href="${esc(webLink(p.film))}" target="_blank" rel="noopener" aria-label="Watch ${esc(p.title)} (opens in a new tab)">${inner}</a>`);
+    if (here) btn.onclick = () => {
+      const film = h(`<div class="film">${still}<iframe src="${esc(embedUrl(p.film))}" title="${esc(p.title)}" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen></iframe></div>`);
+      // the still only fills the time until the player is there: players are see-through at first
+      film.querySelector('iframe').onload = () => film.querySelector('img')?.remove();
+      btn.replaceWith(film);
+    };
     main.append(btn);
   }
 

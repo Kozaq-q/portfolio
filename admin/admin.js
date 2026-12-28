@@ -1,9 +1,9 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=68';
-import { openSlim } from './slim.js?v=68';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=68';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=70';
+import { openSlim } from './slim.js?v=70';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=70';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -531,7 +531,7 @@ function editor(box, p) {
       </div>
 
       <label><span>Festivals &amp; awards — one per line (optional)</span><textarea data-fest rows="4">${esc((p.festivals || []).join('\n'))}</textarea></label>
-      <label><span>Full film or trailer — Vimeo or YouTube link (optional)</span><input data-k="film" placeholder="https://vimeo.com/…"></label>
+      <label><span>Full film or trailer — Vimeo or YouTube link (optional)</span><input data-k="film" placeholder="https://vimeo.com/123456789"><p class="hint" data-filmhint></p></label>
       `}
 
       <div>
@@ -547,6 +547,18 @@ function editor(box, p) {
     </div>`);
 
   bind(el, p, (k) => { if (k === 'title') { $('h2', el).textContent = p.title || 'Untitled'; const b = $(`[data-pick="${CSS.escape(p.slug)}"]`); if (b) b.firstChild.textContent = p.title || 'Untitled'; } });
+
+  const film = $('[data-k=film]', el);
+  if (film) {
+    const check = () => {
+      const v = film.value.trim(), hint = $('[data-filmhint]', el);
+      const plays = /vimeo\.com\/(?:video\/)?\d+/i.test(v) || /(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))[\w-]{11}/i.test(v);
+      hint.textContent = !v ? '' : plays ? 'Plays right on the page.'
+        : /vimeo\.com/i.test(v) ? 'This short Vimeo address has no film number, so it will open in a new tab. To play on the page, open the film on Vimeo and copy the address from the browser bar: vimeo.com/123456789.'
+          : 'This site can’t play inside your page, so “Watch here” will open it in a new tab.';
+    };
+    film.addEventListener('input', check); check();
+  }
 
   $('[data-hide]', el).onchange = (e) => { if (e.target.checked) p.hidden = true; else delete p.hidden; render(); };
 
