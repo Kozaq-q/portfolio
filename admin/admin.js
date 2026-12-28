@@ -1,10 +1,10 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=104';
-import { openSlim } from './slim.js?v=104';
-import { openTrim } from './trim.js?v=104';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect, within, outOf } from '../assets/wall.js?v=104';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=105';
+import { openSlim } from './slim.js?v=105';
+import { openTrim } from './trim.js?v=105';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect, within, outOf } from '../assets/wall.js?v=105';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -670,7 +670,7 @@ function editor(box, p) {
           ${p.media.map((m, i) => mediaCard(p, m, i)).join('')}
           <label class="drop"><input type="file" accept="image/*,.heic,.heif,video/mp4,video/webm,video/quicktime" multiple hidden>Add photos or clips<br>click or drop files</label>
         </div>
-        <p class="hint"><span data-total></span>Clips: MP4 (H.264), 5–10 s. Light clips (under 10 MB) start much sooner, especially on phones — use “Make lighter” to shrink one and compare it with the original. Photos are resized automatically.</p>
+        <p class="hint"><span data-total></span>Clips: MP4 (H.264), 5–10 s. Light clips (under 10 MB) start much sooner, especially on phones — use “Make lighter” to shrink one and compare it with the original. Photos are resized automatically. “Hide” takes a file off the whole site but keeps it here; × deletes it.</p>
       </div>
 
       <p><button class="btn danger" data-del>Delete project</button></p>
@@ -709,11 +709,18 @@ function editor(box, p) {
   el.querySelectorAll('[data-mleft],[data-mright]').forEach((b) => (b.onclick = () => { move(p.media, +(b.dataset.mleft ?? b.dataset.mright), b.dataset.mleft != null ? -1 : 1); render(); }));
   el.querySelectorAll('[data-mrm]').forEach((b) => (b.onclick = () => {
     const m = p.media[+b.dataset.mrm];
-    if (!confirm('Remove this from the project?')) return;
+    if (!confirm(`Delete this file for good? It can’t be brought back after you publish.${m.hidden ? '' : ' To only take it off the site, use “Hide”.'}`)) return;
     p.media.splice(+b.dataset.mrm, 1);
     if (p.cover === m.id) delete p.cover;
     S.site.home = S.site.home.filter((t) => !(t.p === p.slug && t.m === m.id));
     forgetMedia(m); render();
+  }));
+  el.querySelectorAll('[data-mhide]').forEach((b) => (b.onclick = () => {
+    const m = p.media.find((x) => x.id === b.dataset.mhide);
+    if (!m) return;
+    if (m.hidden) delete m.hidden; else m.hidden = true;
+    again();
+    toast(m.hidden ? 'Hidden. It leaves the whole site when you publish, and stays here.' : 'Shown again, in its old places. Publish to put it on the site.', 4000);
   }));
   // the cards show each shot as it is cropped
   el.querySelectorAll('.thumb[data-of]').forEach((th) => {
@@ -753,21 +760,26 @@ function editor(box, p) {
   box.append(el);
 }
 
+// what the site leaves out of the homepage: hidden projects and hidden files (their tiles keep their place)
+const offSite = (t) => { const p = S.site.projects.find((x) => x.slug === t.p); return !!(p?.hidden || p?.media.find((x) => x.id === t.m)?.hidden); };
+
 function mediaCard(p, m, i) {
   const onHome = S.site.home.some((t) => t.p === p.slug && t.m === m.id);
   const isNew = S.files.has(m.src) && !S.files.get(m.src).uploaded;
-  const isCover = (p.media.find((x) => x.id === p.cover) || p.media[0]) === m;
+  const shown = p.media.filter((x) => !x.hidden);
+  const isCover = (shown.find((x) => x.id === p.cover) || shown[0]) === m;
   const thumb = m.type === 'video'
     ? `<video src="${esc(mediaUrl(m.src))}" poster="${esc(mediaUrl(m.poster))}" muted loop playsinline preload="none" onmouseenter="this.play()" onmouseleave="this.pause()"></video>`
     : `<img src="${esc(mediaUrl(m.src))}" alt="" loading="lazy">`;
   return `
-    <div class="m">
-      <div class="thumb" data-of="${esc(m.id)}">${thumb}<span class="badge">${isCover ? 'Cover · ' : ''}${m.type === 'video' ? 'Clip' : 'Still'}</span>${isNew ? '<span class="badge new">new</span>' : ''}</div>
+    <div class="m ${m.hidden ? 'is-hidden' : ''}">
+      <div class="thumb" data-of="${esc(m.id)}">${thumb}<span class="badge">${isCover ? 'Cover · ' : ''}${m.type === 'video' ? 'Clip' : 'Still'}${m.hidden ? ' · Hidden' : ''}</span>${isNew ? '<span class="badge new">new</span>' : ''}</div>
       <div class="bar">
         <span class="opts">
-        <label><input type="checkbox" data-onhome="${esc(m.id)}" ${onHome ? 'checked' : ''}> Homepage</label>
-        <label title="This shot opens the project page and stands for it in the Projects list"><input type="radio" name="cover-${esc(p.slug)}" data-cover="${esc(m.id)}" ${isCover ? 'checked' : ''}> Cover</label>
+        <label><input type="checkbox" data-onhome="${esc(m.id)}" ${onHome ? 'checked' : ''} ${m.hidden ? 'disabled' : ''}> Homepage</label>
+        <label title="This shot opens the project page and stands for it in the Projects list"><input type="radio" name="cover-${esc(p.slug)}" data-cover="${esc(m.id)}" ${isCover ? 'checked' : ''} ${m.hidden ? 'disabled' : ''}> Cover</label>
         </span><span class="acts">
+        <button class="btn quiet" data-mhide="${esc(m.id)}" title="${m.hidden ? 'Put it back on the site, in the same places' : 'Take it off the whole site but keep it here'}">${m.hidden ? 'Show' : 'Hide'}</button>
         <button class="btn quiet" data-crop="${esc(m.id)}" title="Crop this shot everywhere on the site">${m.crop ? 'Cropped' : 'Crop'}</button>
         <button class="btn quiet" data-mleft="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move earlier">←</button>
         <button class="btn quiet" data-mright="${i}" ${i === p.media.length - 1 ? 'disabled' : ''} aria-label="Move later">→</button>
@@ -833,7 +845,7 @@ function viewHome(wrap) {
   const cv = $('[data-canvas]', el);
   if (cv) cv.onchange = () => {
     if (cv.checked) {
-      const items = home.filter((t) => !S.site.projects.find((x) => x.slug === t.p)?.hidden).map((t) => {
+      const items = home.filter((t) => !offSite(t)).map((t) => {
         const p = S.site.projects.find((x) => x.slug === t.p), m = p.media.find((x) => x.id === t.m);
         return { t, ratio: croppedRatio(tileRect(t, m), m.ratio || 16 / 9), size: t.s || '', w: t.w, br: t.br };
       });
@@ -863,7 +875,7 @@ function viewHome(wrap) {
   if (!home.length) return;
 
   const screen = $('.screen', el), hw = $('.hw', el), insp = $('.insp', el), fold = $('.fold', el), sbar = $('.sbar', el), sfoot = $('.sfoot', el);
-  if (!list.includes(S.homeSel)) S.homeSel = null;
+  if (!list.includes(S.homeSel) || offSite(S.homeSel)) S.homeSel = null;
 
   // one tile element per homepage entry, reused across layouts so moves can animate
   const tiles = new Map();
@@ -894,8 +906,8 @@ function viewHome(wrap) {
     vp = phone ? { vw: 390, vh: 844 } : { vw: Math.max(1024, innerWidth), vh: Math.max(560, innerHeight) };
     const seam = HOME_SEAM;
     k = screen.clientWidth / vp.vw;
-    // shots of hidden projects keep their place but are left out, as on the site
-    const cells = list.filter((t) => !S.site.projects.find((x) => x.slug === t.p)?.hidden).map(tileFor);
+    // hidden shots keep their place but are left out, as on the site
+    const cells = list.filter((t) => !offSite(t)).map(tileFor);
     cells.forEach((c, i) => {
       c.el.classList.toggle('sel', c.t === S.homeSel);
       applyCrop($('img', c.el), tileRect(c.t, c.m));
@@ -1104,7 +1116,7 @@ function viewHome(wrap) {
       $('[data-own2]', insp).onclick = makeOwn;
       return;
     }
-    const hiddenOnPhone = phone ? home.filter((x) => !list.some((y) => y.p === x.p && y.m === x.m)) : [];
+    const hiddenOnPhone = phone ? home.filter((x) => !offSite(x) && !list.some((y) => y.p === x.p && y.m === x.m)) : [];
     const tray = hiddenOnPhone.length ? `<h3>Not shown on phones</h3><div class="tray">${hiddenOnPhone.map((x, n) => {
       const p = S.site.projects.find((q) => q.slug === x.p), m = p.media.find((q) => q.id === x.m);
       return `<button data-addph="${n}" title="Show “${esc(p.title)}” on phones"><img src="${esc(mediaUrl(m.type === 'video' ? m.poster : m.src))}" alt=""><span>+</span></button>`;

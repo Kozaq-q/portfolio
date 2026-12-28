@@ -173,7 +173,10 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 /* video storage */
 .r2box { border: 1px solid var(--line); border-radius: 4px; padding: 16px; background: var(--card); display: grid; gap: 12px; }
 
-/* hidden projects */
+/* hidden projects and files */
+.m.is-hidden { border-style: dashed; }
+.m.is-hidden .thumb > :first-child { opacity: .35; filter: grayscale(1); }
+.m.is-hidden .opts label { opacity: .45; cursor: default; }
 .list li.is-hidden .pick { opacity: .5; }
 .list li .pick em { font-style: normal; font-size: 11px; margin-left: 6px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--mute); }
 .hidecheck { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); cursor: pointer; }

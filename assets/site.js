@@ -1,5 +1,5 @@
-import { mountWall, PHONE, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect } from './wall.js?v=104';
-import { FONTS } from './shell.js?v=104';
+import { mountWall, PHONE, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect } from './wall.js?v=105';
+import { FONTS } from './shell.js?v=105';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -1120,6 +1120,8 @@ async function main() {
   const tiny = fetch(`${ROOT}content/tiny.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   const res = await fetch(`${ROOT}content/site.json`, { cache: 'no-cache' });
   const site = await res.json();
+  // files hidden in Studio are kept there, but the site knows nothing of them
+  for (const p of site.projects) p.media = (p.media || []).filter((m) => !m.hidden);
   doc.dataset.theme = site.settings.theme || 'light';
   TINY = await Promise.race([tiny, new Promise((r) => setTimeout(r, 1200, {}))]);
   MEDIA = (site.settings.mediaBase || '').replace(/\/*$/, '/');
