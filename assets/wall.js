@@ -23,16 +23,42 @@ export function cropRect(t, mr) {
 }
 // tile proportions after cropping
 export const croppedRatio = (rect, mr) => (rect ? (mr * rect[2]) / rect[3] : mr);
+
+// A shot can also be cropped in its project (`crop` on the shot itself): that holds everywhere.
+// What is cut off there is gone on the homepage too; a tile's own crop only cuts further.
+// Both are saved as parts of the whole shot, so taking a crop back brings everything back.
+export const shotRect = (m) => cropRect({ crop: m?.crop }, 1);
+export const shotRatio = (m) => croppedRatio(shotRect(m), m?.ratio || 16 / 9);
+export const within = (r, base) => (base ? [(r[0] - base[0]) / base[2], (r[1] - base[1]) / base[3], r[2] / base[2], r[3] / base[3]] : r); // part of the shot → part of the cropped shot
+export const outOf = (r, base) => (base ? [base[0] + r[0] * base[2], base[1] + r[1] * base[3], r[2] * base[2], r[3] * base[3]] : r);       // and back
+export function tileRect(t, m) {
+  const base = shotRect(m);
+  if (!base) return cropRect(t, m.ratio || 16 / 9);
+  if (!Array.isArray(t.crop)) { const r = cropRect(t, shotRatio(m)); return r ? outOf(r, base) : base; } // a preset shape
+  const own = cropRect(t, 1);
+  if (!own) return base;
+  const x = Math.max(own[0], base[0]), y = Math.max(own[1], base[1]);
+  const w = Math.min(own[0] + own[2], base[0] + base[2]) - x, hh = Math.min(own[1] + own[3], base[1] + base[3]) - y;
+  return w > 0.02 && hh > 0.02 ? [x, y, w, hh] : base; // nothing left in common: the shot as its project shows it
+}
+// the biggest part of a crop that fills a box of another shape
+export function coverRect(rect, mr, box) {
+  const r = rect || [0, 0, 1, 1], now = croppedRatio(r, mr);
+  const w = now > box ? box / now : 1, hh = now > box ? 1 : now / box;
+  return outOf([(1 - w) / 2, (1 - hh) / 2, w, hh], r);
+}
 // show only the cropped part of the shot inside its tile (no distortion: the shot keeps its ratio)
-export function applyCrop(media, rect) {
+// bleed: px over the edge on every side (some clips have a dark outline)
+export function applyCrop(media, rect, bleed = 0) {
   const st = media.style;
   if (!rect) { st.inset = ''; st.left = st.top = st.width = st.height = st.objectFit = ''; return; }
   const [x, y, w, h] = rect;
   st.inset = 'auto';
-  st.left = `${(-x / w) * 100}%`;
-  st.top = `${(-y / h) * 100}%`;
-  st.width = `${100 / w}%`;
-  st.height = `${100 / h}%`;
+  const px = (v, d) => (bleed ? `calc(${v}% + ${d}px)` : `${v}%`);
+  st.left = px((-x / w) * 100, -bleed);
+  st.top = px((-y / h) * 100, -bleed);
+  st.width = px(100 / w, bleed * 2);
+  st.height = px(100 / h, bleed * 2);
   st.objectFit = 'cover'; // the box already has the shot's proportions; never stretch it
   st.objectPosition = '';
 }

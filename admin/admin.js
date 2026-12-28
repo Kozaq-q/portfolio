@@ -1,9 +1,9 @@
 // Studio — content editor for the portfolio.
 // Edits content/site.json and media in the GitHub repository through the GitHub API.
 // Nothing is stored on a server: the access token lives only in this browser (localStorage).
-import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=102';
-import { openSlim } from './slim.js?v=102';
-import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, cropRect, croppedRatio, applyCrop } from '../assets/wall.js?v=102';
+import { allShells, FONTS, V as STUDIO_V } from '../assets/shell.js?v=103';
+import { openSlim } from './slim.js?v=103';
+import { packGrid, packCanvas, packMirror, renderGrid, REF, SHAPES, PRESETS, sizePct, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect, within, outOf } from '../assets/wall.js?v=103';
 
 const CFG_KEY = 'studio.cfg';
 const R2_KEY = 'studio.r2'; // video storage keys (Cloudflare R2) — kept only in this browser
@@ -415,6 +415,105 @@ function makeLighter(p, m) {
   });
 }
 
+/* ---------- cropping ---------- */
+const cropParts = (img) => `${img}
+        <div class="win">${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((k) => `<i data-h="${k}" class="hd ${k}"></i>`).join('')}</div>`;
+const shapeButtons = (ratio) => SHAPES.map(([key, l]) => `<button data-r="${key}"><i style="aspect-ratio:${key || ratio}"></i>${key ? l : 'Whole frame'}</button>`).join('');
+
+// crop editor: the whole picture with the part that is shown. Drag the edges or corners to crop
+// freely, drag inside to move the crop, double-click for the whole frame again.
+// onChange gets [x, y, w, h] in fractions of the picture, or null for the whole frame.
+function cropEditor(root, { ratio: mr, rect, onChange, onDone = () => {} }) {
+  const box = $('.frameedit', root), win = $('.win', box), hint = $('.fehint', root), label = $('[data-cropval]', root);
+  const MIN = 0.08, clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const isFull = (r) => r[0] < 0.002 && r[1] < 0.002 && r[2] > 0.998 && r[3] > 0.998;
+  const place = () => {
+    win.style.cssText = `left:${rect[0] * 100}%;top:${rect[1] * 100}%;width:${rect[2] * 100}%;height:${rect[3] * 100}%`;
+    const full = isFull(rect);
+    box.classList.toggle('full', full);
+    const r = croppedRatio(full ? null : rect, mr);
+    label.textContent = full ? 'whole frame' : `${r >= 1 ? r.toFixed(2) + ' : 1' : '1 : ' + (1 / r).toFixed(2)}`;
+    root.querySelectorAll('[data-r]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.r ? !full && Math.abs(+b.dataset.r - r) / r < 0.015 : full));
+  };
+  const commit = (r) => { rect = r; place(); onChange(isFull(r) ? null : r); };
+  place();
+  hint.textContent = 'Drag the edges or corners to crop, drag inside to move it. Double-click shows the whole frame.';
+  box.onpointerdown = (ev) => {
+    if (ev.button) return;
+    ev.preventDefault();
+    try { box.setPointerCapture(ev.pointerId); } catch {}
+    const b = box.getBoundingClientRect();
+    const h = ev.target.dataset?.h || (ev.target === win ? 'move' : 'jump');
+    const [x0, y0, w0, h0] = rect, px0 = ev.clientX, py0 = ev.clientY;
+    box.classList.add('moving');
+    const onMove = (e) => {
+      const dx = (e.clientX - px0) / b.width, dy = (e.clientY - py0) / b.height;
+      let [x, y, w, hh] = [x0, y0, w0, h0];
+      if (h === 'move' || h === 'jump') {
+        const cx = h === 'jump' ? (e.clientX - b.left) / b.width - w / 2 : x0 + dx;
+        const cy = h === 'jump' ? (e.clientY - b.top) / b.height - hh / 2 : y0 + dy;
+        x = clamp(cx, 0, 1 - w); y = clamp(cy, 0, 1 - hh);
+      } else {
+        if (h.includes('e')) w = clamp(w0 + dx, MIN, 1 - x0);
+        if (h.includes('w')) { x = clamp(x0 + dx, 0, x0 + w0 - MIN); w = x0 + w0 - x; }
+        if (h.includes('s')) hh = clamp(h0 + dy, MIN, 1 - y0);
+        if (h.includes('n')) { y = clamp(y0 + dy, 0, y0 + h0 - MIN); hh = y0 + h0 - y; }
+      }
+      commit([x, y, w, hh]);
+    };
+    if (h === 'jump') onMove(ev);
+    box.onpointermove = onMove;
+    box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; box.classList.remove('moving'); onDone(); };
+  };
+  box.ondblclick = () => { commit([0, 0, 1, 1]); onDone(); };
+  // quick shapes: the largest crop of that shape around the current centre
+  root.querySelectorAll('[data-r]').forEach((btn) => (btn.onclick = () => {
+    const R = +btn.dataset.r;
+    if (!R) { commit([0, 0, 1, 1]); onDone(); return; }
+    const f = R / mr; // crop width / crop height, in fractions of the picture
+    const w = f < 1 ? f : 1, hh = f < 1 ? 1 : 1 / f;
+    commit([clamp(rect[0] + rect[2] / 2 - w / 2, 0, 1 - w), clamp(rect[1] + rect[3] / 2 - hh / 2, 0, 1 - hh), w, hh]); onDone();
+  }));
+}
+
+// crop of a shot in its project: holds everywhere on the site
+function openCrop(p, m) {
+  const ratio = m.ratio || 16 / 9, clip = m.type === 'video';
+  let rect = shotRect(m);
+  const el = h(`
+    <dialog class="slim cropper" aria-label="Crop the shot">
+      <header><h2>Crop</h2><span class="mute">${esc(p.title)}</span><span class="val" data-cropval></span><button class="btn quiet" data-close aria-label="Close">×</button></header>
+      <div class="frameedit" style="aspect-ratio:${ratio};width:min(100%, calc(56vh * ${ratio}))">
+        ${cropParts(`<img src="${esc(mediaUrl(clip ? m.poster : m.src))}" alt="" draggable="false">${clip ? '<video muted loop playsinline preload="none" hidden></video>' : ''}`)}</div>
+      <p class="hint fehint"></p>
+      <div class="shapes">${shapeButtons(ratio)}</div>
+      <p class="hint">This crop holds everywhere: on the project page, enlarged, in the Projects list and on the homepage. The file itself is not cut, so you can change this at any time. A crop made in the Homepage tab stays there only.</p>
+      <footer>${clip ? '<button class="btn" data-play>Play the clip</button>' : ''}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" data-use>Use this crop</button></footer>
+    </dialog>`);
+  cropEditor(el, { ratio, rect: rect || [0, 0, 1, 1], onChange: (r) => { rect = r; } });
+  const v = $('video', el), play = $('[data-play]', el);
+  if (play) play.onclick = async () => { // to see whether the crop holds for the whole movement
+    if (!v.paused) { v.pause(); play.textContent = 'Play the clip'; return; }
+    v.src ||= mediaUrl(m.src);
+    play.textContent = 'Pause';
+    try { await v.play(); v.hidden = false; } catch { if (el.isConnected && v.error) { play.textContent = 'Play the clip'; toast('The clip could not be played.'); } }
+  };
+  const close = () => { if (v) { v.pause(); v.removeAttribute('src'); v.load(); } el.close(); el.remove(); };
+  el.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  el.querySelectorAll('[data-close]').forEach((b) => (b.onclick = close));
+  $('[data-use]', el).onclick = () => {
+    const was = JSON.stringify(m.crop);
+    if (rect) m.crop = rect.map((x) => +x.toFixed(4)); else delete m.crop;
+    close();
+    if (JSON.stringify(m.crop) === was) return;
+    const y = scrollY;
+    render(); scrollTo(0, y);
+    toast(m.crop ? 'Cropped. Publish to put it on the site.' : 'Back to the whole frame. Publish to put it on the site.', 4000);
+  };
+  document.body.append(el);
+  el.showModal();
+}
+
 /* ---------- UI ---------- */
 function status(text) {
   const el = $('.status');
@@ -585,6 +684,12 @@ function editor(box, p) {
     S.site.home = S.site.home.filter((t) => !(t.p === p.slug && t.m === m.id));
     forgetMedia(m); render();
   }));
+  // the cards show each shot as it is cropped
+  el.querySelectorAll('.thumb[data-of]').forEach((th) => {
+    const m = p.media.find((x) => x.id === th.dataset.of);
+    if (shotRect(m)) applyCrop(th.firstElementChild, coverRect(shotRect(m), m.ratio || 16 / 9, 1.6));
+  });
+  el.querySelectorAll('[data-crop]').forEach((b) => (b.onclick = () => { const m = p.media.find((x) => x.id === b.dataset.crop); if (m) openCrop(p, m); }));
   el.querySelectorAll('[data-lighter]').forEach((b) => (b.onclick = () => { const m = p.media.find((x) => x.id === b.dataset.lighter); if (m) makeLighter(p, m); }));
   Promise.all([...el.querySelectorAll('[data-weight]')].map(async (w) => {
     const n = await sizeOf(w.dataset.weight);
@@ -625,12 +730,13 @@ function mediaCard(p, m, i) {
     : `<img src="${esc(mediaUrl(m.src))}" alt="" loading="lazy">`;
   return `
     <div class="m">
-      <div class="thumb">${thumb}<span class="badge">${isCover ? 'Cover · ' : ''}${m.type === 'video' ? 'Clip' : 'Still'}</span>${isNew ? '<span class="badge new">new</span>' : ''}</div>
+      <div class="thumb" data-of="${esc(m.id)}">${thumb}<span class="badge">${isCover ? 'Cover · ' : ''}${m.type === 'video' ? 'Clip' : 'Still'}</span>${isNew ? '<span class="badge new">new</span>' : ''}</div>
       <div class="bar">
         <span class="opts">
         <label><input type="checkbox" data-onhome="${esc(m.id)}" ${onHome ? 'checked' : ''}> Homepage</label>
         <label title="This shot opens the project page and stands for it in the Projects list"><input type="radio" name="cover-${esc(p.slug)}" data-cover="${esc(m.id)}" ${isCover ? 'checked' : ''}> Cover</label>
         </span><span class="acts">
+        <button class="btn quiet" data-crop="${esc(m.id)}" title="Crop this shot everywhere on the site">${m.crop ? 'Cropped' : 'Crop'}</button>
         <button class="btn quiet" data-mleft="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move earlier">←</button>
         <button class="btn quiet" data-mright="${i}" ${i === p.media.length - 1 ? 'disabled' : ''} aria-label="Move later">→</button>
         <button class="btn quiet" data-mrm="${i}" aria-label="Remove">×</button></span>
@@ -696,8 +802,8 @@ function viewHome(wrap) {
   if (cv) cv.onchange = () => {
     if (cv.checked) {
       const items = home.filter((t) => !S.site.projects.find((x) => x.slug === t.p)?.hidden).map((t) => {
-        const p = S.site.projects.find((x) => x.slug === t.p), m = p.media.find((x) => x.id === t.m), mr = m.ratio || 16 / 9;
-        return { t, ratio: croppedRatio(cropRect(t, mr), mr), size: t.s || '', w: t.w, br: t.br };
+        const p = S.site.projects.find((x) => x.slug === t.p), m = p.media.find((x) => x.id === t.m);
+        return { t, ratio: croppedRatio(tileRect(t, m), m.ratio || 16 / 9), size: t.s || '', w: t.w, br: t.br };
       });
       if (!items.every((c) => c.t.pos)) {
         const U = REF.W + REF.seam;
@@ -738,7 +844,7 @@ function viewHome(wrap) {
         <span class="tt"></span></div>`);
     const c = {
       el: node, t, p, m,
-      get ratio() { return croppedRatio(cropRect(t, m.ratio || 16 / 9), m.ratio || 16 / 9); },
+      get ratio() { return croppedRatio(tileRect(t, m), m.ratio || 16 / 9); },
       get size() { return sized ? t.s || '' : ''; },
       get w() { return sized ? t.w : undefined; },
       get pos() { return list === home ? t.pos : undefined; },
@@ -760,7 +866,7 @@ function viewHome(wrap) {
     const cells = list.filter((t) => !S.site.projects.find((x) => x.slug === t.p)?.hidden).map(tileFor);
     cells.forEach((c, i) => {
       c.el.classList.toggle('sel', c.t === S.homeSel);
-      applyCrop($('img', c.el), cropRect(c.t, c.m.ratio || 16 / 9));
+      applyCrop($('img', c.el), tileRect(c.t, c.m));
       $('.tt', c.el).textContent = `${i + 1}  ${c.p.title}`;
     });
     hw.style.padding = hw.style.gap = `${seam * k}px`;
@@ -943,68 +1049,18 @@ function viewHome(wrap) {
     };
   }
 
-  // crop editor: the whole shot with the part the tile shows. Drag the edges or corners to crop
-  // freely, drag inside to move the crop, double-click for the whole frame again.
+  // the tile's own crop: works inside the part of the shot that its project shows
   function framing(t, c) {
-    const box = $('.frameedit', insp), win = $('.win', box), hint = $('.fehint', insp), label = $('[data-cropval]', insp);
-    const mr = c.m.ratio || 16 / 9, MIN = 0.08;
-    let rect = cropRect(t, mr) || [0, 0, 1, 1];
-    const isFull = (r) => r[0] < 0.002 && r[1] < 0.002 && r[2] > 0.998 && r[3] > 0.998;
-    const place = () => {
-      win.style.cssText = `left:${rect[0] * 100}%;top:${rect[1] * 100}%;width:${rect[2] * 100}%;height:${rect[3] * 100}%`;
-      const full = isFull(rect);
-      box.classList.toggle('full', full);
-      const r = croppedRatio(full ? null : rect, mr);
-      label.textContent = full ? 'whole frame' : `${r >= 1 ? r.toFixed(2) + ' : 1' : '1 : ' + (1 / r).toFixed(2)}`;
-      insp.querySelectorAll('[data-r]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.r ? !full && Math.abs(+b.dataset.r - r) / r < 0.015 : full));
-    };
-    const commit = (r) => {
-      rect = r;
-      if (isFull(r)) delete t.crop; else t.crop = r.map((v) => +v.toFixed(4));
-      delete t.r; delete t.fx; delete t.fy;
-      place(); soon(lay);
-    };
-    place();
-    hint.textContent = 'Drag the edges or corners to crop, drag inside to move it. Double-click shows the whole frame.';
-    box.onpointerdown = (ev) => {
-      ev.preventDefault();
-      try { box.setPointerCapture(ev.pointerId); } catch {}
-      const b = box.getBoundingClientRect();
-      const h = ev.target.dataset?.h || (ev.target === win ? 'move' : 'jump');
-      const [x0, y0, w0, h0] = rect, px0 = ev.clientX, py0 = ev.clientY;
-      box.classList.add('moving');
-      const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-      const onMove = (e) => {
-        const dx = (e.clientX - px0) / b.width, dy = (e.clientY - py0) / b.height;
-        let [x, y, w, hh] = [x0, y0, w0, h0];
-        if (h === 'move' || h === 'jump') {
-          const cx = h === 'jump' ? (e.clientX - b.left) / b.width - w / 2 : x0 + dx;
-          const cy = h === 'jump' ? (e.clientY - b.top) / b.height - hh / 2 : y0 + dy;
-          x = clamp(cx, 0, 1 - w); y = clamp(cy, 0, 1 - hh);
-        } else {
-          if (h.includes('e')) w = clamp(w0 + dx, MIN, 1 - x0);
-          if (h.includes('w')) { x = clamp(x0 + dx, 0, x0 + w0 - MIN); w = x0 + w0 - x; }
-          if (h.includes('s')) hh = clamp(h0 + dy, MIN, 1 - y0);
-          if (h.includes('n')) { y = clamp(y0 + dy, 0, y0 + h0 - MIN); hh = y0 + h0 - y; }
-        }
-        commit([x, y, w, hh]);
-      };
-      onMove(ev);
-      box.onpointermove = onMove;
-      box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; box.classList.remove('moving'); status(); };
-    };
-    box.ondblclick = () => { commit([0, 0, 1, 1]); status(); };
-    // quick shapes: the largest crop of that shape around the current centre
-    insp.querySelectorAll('[data-r]').forEach((btn) => (btn.onclick = () => {
-      const R = +btn.dataset.r;
-      if (!R) { commit([0, 0, 1, 1]); status(); return; }
-      const f = R / mr; // crop width / crop height, in fractions of the shot
-      let w = 1, hh = 1;
-      if (f < 1) w = f; else hh = 1 / f;
-      const cx = rect[0] + rect[2] / 2, cy = rect[1] + rect[3] / 2;
-      const x = Math.min(1 - w, Math.max(0, cx - w / 2)), y = Math.min(1 - hh, Math.max(0, cy - hh / 2));
-      commit([x, y, w, hh]); status();
-    }));
+    cropEditor(insp, {
+      ratio: shotRatio(c.m),
+      rect: within(tileRect(t, c.m) || [0, 0, 1, 1], shotRect(c.m)),
+      onChange: (r) => {
+        if (r) t.crop = outOf(r, shotRect(c.m)).map((v) => +v.toFixed(4)); else delete t.crop;
+        delete t.r; delete t.fx; delete t.fy;
+        soon(lay);
+      },
+      onDone: () => status(),
+    });
   }
 
   function inspector() {
@@ -1035,9 +1091,8 @@ function viewHome(wrap) {
     }
     const c = tiles.get(t), i = list.indexOf(t);
     insp.innerHTML = `
-      <div class="frameedit" style="aspect-ratio:${c.m.ratio || 1.78};width:min(100%, ${Math.round(190 * (c.m.ratio || 1.78))}px)">
-        <img src="${esc(mediaUrl(c.m.type === 'video' ? c.m.poster : c.m.src))}" alt="" draggable="false">
-        <div class="win">${['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((k) => `<i data-h="${k}" class="hd ${k}"></i>`).join('')}</div></div>
+      <div class="frameedit" style="aspect-ratio:${shotRatio(c.m)};width:min(100%, ${Math.round(190 * shotRatio(c.m))}px)">
+        ${cropParts(`<img src="${esc(mediaUrl(c.m.type === 'video' ? c.m.poster : c.m.src))}" alt="" draggable="false">`)}</div>
       <p class="hint fehint"></p>
       <p class="ititle"><b>${esc(c.p.title)}</b><span>${i + 1} of ${list.length}${c.m.type === 'video' ? ' · clip' : ' · still'}</span></p>
       <h3>${phone ? 'Size on phones' : 'Size'} <span class="szval" data-szval></span></h3>
@@ -1046,7 +1101,8 @@ function viewHome(wrap) {
       <p class="hint" style="margin-top:6px">Bigger or smaller, the shot keeps its proportions — it is cut only where you crop it.</p>
       <h3>Crop <span class="szval" data-cropval></span></h3>
       <p class="hint" style="margin:0 0 8px">Free crop in the picture at the top, or a quick shape:</p>
-      <div class="shapes">${SHAPES.map(([key, l]) => `<button data-r="${key}"><i style="aspect-ratio:${key || c.m.ratio || 1.78}"></i>${key ? l : 'Whole frame'}</button>`).join('')}</div>
+      <div class="shapes">${shapeButtons(shotRatio(c.m))}</div>
+      <p class="hint" style="margin:8px 0 0">Only on the homepage. To crop a shot everywhere, use “Crop” in its project.</p>
       <label class="check"><input type="checkbox" data-br ${t.br ? 'checked' : ''}> Start below everything above</label>
       <h3>${canvasOn() && !phone ? 'Order on phones' : 'Position'}</h3>
       <div class="seg full"><button data-mv="first" title="Move to the start">First</button><button data-mv="-1" title="Earlier (← key)">←</button><button data-mv="1" title="Later (→ key)">→</button><button data-mv="last" title="Move to the end">Last</button></div>
@@ -1054,6 +1110,7 @@ function viewHome(wrap) {
         <button class="btn quiet" data-desel>Done</button>
         <button class="btn quiet danger" data-rm>${phone ? 'Hide on phones' : 'Remove from homepage'}</button></p>${tray}`;
     bindTray();
+    applyCrop($('.frameedit img', insp), shotRect(c.m));
     framing(t, c);
     // size: a slider (any value) and presets; the tile follows live while you drag
     const range = $('[data-sz]', insp), val = $('[data-szval]', insp);

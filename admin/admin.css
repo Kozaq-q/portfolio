@@ -64,8 +64,8 @@ h3 { font-size: 12px; font-weight: 400; color: var(--mute); margin: 18px 0 8px; 
 /* media */
 .media { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .m { background: var(--card); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; display: flex; flex-direction: column; }
-.m .thumb { aspect-ratio: 16/10; background: var(--soft); position: relative; }
-.m .thumb img, .m .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.m .thumb { aspect-ratio: 16/10; background: var(--soft); position: relative; overflow: hidden; }
+.m .thumb img, .m .thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .m .badge { position: absolute; left: 6px; top: 6px; background: rgba(0,0,0,.55); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 2px; }
 .m .badge.new { left: auto; right: 6px; background: var(--ok); }
 .m .bar { display: flex; align-items: center; gap: 2px; padding: 6px; font-size: 12px; }
@@ -196,6 +196,16 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .frameedit .hd.nw { left: 0; top: 0; cursor: nwse-resize; } .frameedit .hd.se { left: 100%; top: 100%; cursor: nwse-resize; }
 .frameedit.full .win { box-shadow: none; }
 .fehint { margin: 6px 0 0; }
+
+/* crop of a shot in its project */
+.frameedit video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+.frameedit video[hidden] { display: none; }
+.slim.cropper { width: min(900px, calc(100vw - 32px)); }
+.cropper .val { margin-left: auto; color: var(--mute); white-space: nowrap; }
+.slim.cropper header .btn { margin-left: 0; }
+.cropper .shapes { margin: 12px 0; grid-template-columns: repeat(6, 1fr); }
+@media (max-width: 700px) { .cropper .shapes { grid-template-columns: repeat(3, 1fr); } }
+.cropper footer { margin-top: 16px; }
 
 /* size slider */
 .szval { float: right; color: var(--fg); font-size: 12px; }

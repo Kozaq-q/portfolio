@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=102';
-import { FONTS } from './shell.js?v=102';
+import { mountWall, PHONE, croppedRatio, applyCrop, shotRect, shotRatio, tileRect, coverRect } from './wall.js?v=103';
+import { FONTS } from './shell.js?v=103';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -17,6 +17,7 @@ const projectUrl = (slug) => `${ROOT}work/${slug}/`;
 const listed = (site) => site.projects.filter((p) => !p.hidden);
 const kind = (p) => [p.type, p.year].filter(Boolean).join(', ');
 const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+const trim = (node, m) => { const r = shotRect(m); if (r) applyCrop(node, r, 1); return node; }; // the crop chosen in the project
 const posterOf = (m) => (m ? src(m.type === 'video' ? m.poster : m.src) : '');
 
 /* ---------- embeds ---------- */
@@ -473,7 +474,8 @@ function still(img, url, tiny) {
   if (near) near.observe(img); else img.fetchNow();
 }
 
-function frame(m, { observe = true } = {}) {
+// rect: the part of the shot to show, as cropped in Studio
+function frame(m, { observe = true, rect = shotRect(m) } = {}) {
   const f = document.createElement('div');
   f.className = 'frame';
   // the still is always there; a video plays on top of it. If the video layer ends a hair short of
@@ -491,6 +493,8 @@ function frame(m, { observe = true } = {}) {
     if (observe && io) { io.observe(v); stage.observe(v); }
     f.append(v);
   }
+  if (rect) for (const media of f.children) applyCrop(media, rect);
+  f.crop = rect;
   return f;
 }
 function cell(m, p, linked = true, opt = {}) {
@@ -501,11 +505,8 @@ function cell(m, p, linked = true, opt = {}) {
     el.href = projectUrl(p.slug) + (p.journal ? `#${m.id}` : '');
     el.setAttribute('aria-label', p.title);
   }
-  const f = frame(m);
-  // crop chosen in Studio (homepage only): show just that part of the shot
-  const rect = cropRect(opt, m.ratio || 16 / 9);
-  if (rect) for (const media of f.children) applyCrop(media, rect);
-  f.crop = rect;
+  const rect = tileRect(opt, m); // the shot's own crop, and on the homepage the tile's
+  const f = frame(m, { rect });
   el.append(f);
   if (linked) el.append(h(`<span class="label"><span>${esc(p.title)}</span></span>`));
   // no size = automatic (desktop treats it as M; phones pick full width or half by shape)
@@ -529,7 +530,7 @@ function previewWindow(box, projects) {
     if (!m) return null;
     const layer = document.createElement('div'); // holds the clip and, if needed, its still
     win.append(layer);
-    return { m, ratio: m.ratio || 16 / 9, layer, clip: m.type === 'video' && !REDUCED, full: false };
+    return { m, ratio: shotRatio(m), layer, clip: m.type === 'video' && !REDUCED, full: false };
   });
   // side by side with the list every shape covers about the same area, so wide and tall feel equally big
   const fit = (r) => {
@@ -545,6 +546,7 @@ function previewWindow(box, projects) {
     img.alt = '';
     img.onload = () => img.decode().catch(() => {}).then(() => ok(img));
     img.onerror = () => { it.still = null; ok(null); };
+    trim(img, it.m);
     img.src = posterOf(it.m);
   }));
   const load = (it) => (it.loading ||= new Promise((ok) => {
@@ -555,7 +557,7 @@ function previewWindow(box, projects) {
     v.addEventListener('canplaythrough', () => ok(true), { once: true }); // enough of it to run without a stop
     v.addEventListener('error', () => { it.clip = false; ok(false); }, { once: true });
     v.src = src(it.m.src);
-    it.layer.append(v);
+    it.layer.append(trim(v, it.m));
   }));
   // plays it; true once a picture is really on the screen
   const play = async (it) => {
@@ -651,7 +653,7 @@ function openViewer(list, start) {
     const w = Math.min(W, H * r);
     return [Math.round(w), Math.round(w / r)];
   };
-  const sizeOf = (node, i) => { const [w, hh] = fit(list[i].m.ratio || 1.5); node.style.width = `${w}px`; node.style.height = `${hh}px`; };
+  const sizeOf = (node, i) => { const [w, hh] = fit(shotRatio(list[i].m)); node.style.width = `${w}px`; node.style.height = `${hh}px`; };
   const size = () => sizeOf(box, at);
   const round = (i) => (i + list.length) % list.length;
   const tileClip = (i) => list[i].f.querySelector('video.live');
@@ -683,7 +685,7 @@ function openViewer(list, start) {
     v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
     const ready = new Promise((r) => v.addEventListener('canplay', r, { once: true }));
     v.src = here.get(tile)?.url || src(m.src); // could not be fetched in one piece: streamed
-    into.append(v);
+    into.append(trim(v, m));
     await ready;
     if (!mine()) return;
     try {
@@ -703,7 +705,7 @@ function openViewer(list, start) {
     if (from >= 0) leave(from, layer);
     const old = layer, { still, time } = picture(at);
     layer = document.createElement('div');
-    layer.append(still);
+    layer.append(trim(still, list[at].m));
     box.append(layer);
     size();
     if (first) layer.classList.add('on');
@@ -737,7 +739,7 @@ function openViewer(list, start) {
     const i = round(at + d), { still, time } = picture(i), node = document.createElement('div'), pic = document.createElement('div');
     node.className = 'vbox vside';
     pic.className = 'on';
-    pic.append(still);
+    pic.append(trim(still, list[i].m));
     node.append(pic);
     sizeOf(node, i);
     el.append(node);
@@ -1042,9 +1044,9 @@ function project(site, main) {
   if (first) {
     const hero = h('<section class="hero"></section>');
     const f = frame(first);
-    f.style.aspectRatio = first.ratio || 16 / 9;
+    f.style.aspectRatio = shotRatio(first);
     // a little smaller than the screen, on the page background, so the title below peeks in
-    f.style.width = `min(100%, calc((${CSS.supports('height', '100svh') ? '100svh' : '100vh'} - var(--hero-gap)) * ${first.ratio || 16 / 9}))`;
+    f.style.width = `min(100%, calc((${CSS.supports('height', '100svh') ? '100svh' : '100vh'} - var(--hero-gap)) * ${shotRatio(first)}))`;
     hero.append(f);
     main.append(hero);
     shots.push({ m: first, f });
@@ -1069,9 +1071,12 @@ function project(site, main) {
     const here = canEmbed(p.film);
     const btn = h(here ? `<button class="film facade" aria-label="Watch ${esc(p.title)}">${inner}</button>`
       : `<a class="film facade" href="${esc(webLink(p.film))}" target="_blank" rel="noopener" aria-label="Watch ${esc(p.title)} (opens in a new tab)">${inner}</a>`);
+    const fill = (el) => { const i = el.querySelector('img'); if (i && shotRect(first)) applyCrop(i, coverRect(shotRect(first), first.ratio || 16 / 9, 16 / 9)); return el; };
+    fill(btn);
     if (here) btn.onclick = () => {
       const film = h(`<div class="film">${still}<iframe src="${esc(embedUrl(p.film))}" title="${esc(p.title)}" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen></iframe></div>`);
       // the still only fills the time until the player is there: players are see-through at first
+      fill(film);
       film.querySelector('iframe').onload = () => film.querySelector('img')?.remove();
       btn.replaceWith(film);
     };
