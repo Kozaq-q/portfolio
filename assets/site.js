@@ -1,5 +1,5 @@
-import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=100';
-import { FONTS } from './shell.js?v=100';
+import { mountWall, PHONE, cropRect, croppedRatio, applyCrop } from './wall.js?v=102';
+import { FONTS } from './shell.js?v=102';
 
 const doc = document.documentElement;
 const ROOT = doc.dataset.root || '';
@@ -65,8 +65,20 @@ let stills = (() => {
 
 const tries = (v) => Number(v.dataset.tries || 0);
 const cancel = (v) => { const r = loading.get(v); loading.delete(v); clearInterval(r?.timer); r?.abort(); };
+const waiting = new Map();   // clip → those waiting for it (the enlarged view)
+const tell = (v) => { (waiting.get(v) || []).forEach((r) => r()); waiting.delete(v); };
+// fetches a clip once, for the page and the enlarged view alike; resolves when it is here (or won't be)
+const fetched = (v) => {
+  if (here.has(v) || stills || tries(v) > 1) return Promise.resolve();
+  return new Promise((r) => {
+    waiting.set(v, [...(waiting.get(v) || []), r]);
+    if (!loading.has(v)) start(v); // asked for right now: no queueing
+  });
+};
+let viewing = null;          // the enlarged view is open: its clips, the shown one first
 function giveUp(v) {
   cancel(v);
+  tell(v);
   v.dataset.tries = tries(v) + 1;
   lanes = 1;
   if (++strikes >= STRIKES && !stills) {
@@ -90,6 +102,7 @@ function start(v) {
     strikes = 0;
     lanes = Math.min(LANES[1], lanes + 1);
     tidy();
+    tell(v);
     if (wanted.has(v)) play(v);
     next();
   };
@@ -115,13 +128,13 @@ const weigh = (v) => {
 let soon = 0;
 function next() {
   if (stills) return;
-  wanted.forEach(weigh);
+  (viewing || wanted).forEach(weigh);
   clearTimeout(soon);
   soon = setTimeout(() => {
-    if (pending.size || covered) return; // stills first; the last one to arrive calls next() again
-    const queue = [...wanted].filter((v) => !loading.has(v) && !here.has(v) && tries(v) < 2 && sizes.get(v) > 0);
+    if (pending.size || (covered && !viewing)) return; // stills first; the last one to arrive calls next() again
+    const queue = [...(viewing || wanted)].filter((v) => !loading.has(v) && !here.has(v) && tries(v) < 2 && sizes.get(v) > 0);
     const lead = (v) => (v.closest('.hero') ? 0 : 1); // on a project page the opening clip comes first
-    queue.sort((a, b) => tries(a) - tries(b) || lead(a) - lead(b) || sizes.get(a) - sizes.get(b));
+    if (!viewing) queue.sort((a, b) => tries(a) - tries(b) || lead(a) - lead(b) || sizes.get(a) - sizes.get(b));
     queue.slice(0, Math.max(0, lanes - loading.size)).forEach(start);
   }, 150);
 }
@@ -131,7 +144,7 @@ function tidy() {
   for (const c of here.values()) sum += c.size;
   for (const [v, c] of [...here]) {
     if (sum <= KEEP) return;
-    if (wanted.has(v)) continue;
+    if (wanted.has(v) || viewing?.includes(v)) continue;
     v.classList.remove('live');
     v.removeAttribute('src'); v.load();
     URL.revokeObjectURL(c.url);
@@ -219,11 +232,11 @@ const stage = 'IntersectionObserver' in window ? new IntersectionObserver((entri
 // (not while its tile is still fading in from the soft picture: that is work enough for the graphics)
 const canPlay = (v) => !covered && here.has(v) && v.readyState > 1 && !v.parentNode?.classList.contains('soft') && seen.get(v) > 0;
 let covered = false; // Projects or Contact is open on top of the page: its clips rest
-const cover = (on) => {
+const cover = (on, drop = on) => {
   covered = on;
   conduct();
-  if (on) [...loading.keys()].forEach(cancel); // the whole connection for what is on top; the rest resumes later
-  else next();
+  if (drop) [...loading.keys()].forEach(cancel); // the whole connection for what is on top; the rest resumes later
+  if (!on) next();
 };
 // phones that refuse to play by themselves allow it after a touch
 addEventListener('pointerup', () => { let n = 0; for (const v of here.keys()) if (v.dataset.refused) { delete v.dataset.refused; n++; } if (n) conduct(); });
@@ -638,32 +651,39 @@ function openViewer(list, start) {
     const w = Math.min(W, H * r);
     return [Math.round(w), Math.round(w / r)];
   };
-  const size = () => { const [w, hh] = fit(list[at].m.ratio || 1.5); box.style.width = `${w}px`; box.style.height = `${hh}px`; };
+  const sizeOf = (node, i) => { const [w, hh] = fit(list[i].m.ratio || 1.5); node.style.width = `${w}px`; node.style.height = `${hh}px`; };
+  const size = () => sizeOf(box, at);
+  const round = (i) => (i + list.length) % list.length;
   const tileClip = (i) => list[i].f.querySelector('video.live');
 
   // what the tile shows right now, as a picture to start from
+  const left = new Map(); // shots seen in this window → { still, time } when they were left
+  const snap = (v) => {
+    const c = document.createElement('canvas'), k = Math.min(1, 1600 / v.videoWidth);
+    c.width = v.videoWidth * k; c.height = v.videoHeight * k;
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    return { still: c, time: v.currentTime };
+  };
+  const leave = (i, node) => { const v = node?.querySelector('video.seen'); if (v && v.readyState > 1) left.set(i, snap(v)); node?.querySelector('video')?.pause(); };
   function picture(i) {
+    if (left.has(i)) return left.get(i);
     const v = tileClip(i);
-    if (v && v.readyState > 1) {
-      const c = document.createElement('canvas');
-      c.width = v.videoWidth; c.height = v.videoHeight;
-      c.getContext('2d').drawImage(v, 0, 0);
-      return { still: c, time: v.currentTime };
-    }
+    if (v && v.readyState > 1) return snap(v);
     const img = new Image();
     img.alt = ''; img.src = posterOf(list[i].m);
     return { still: img, time: null };
   }
   async function clip(i, into, time) {
-    const { m, f } = list[i];
+    const { m, f } = list[i], tile = f.querySelector('video');
+    const mine = () => layer === into && !closing;
+    if (tile) await fetched(tile); // once fetched it stays, for the page and for coming back here
+    if (!mine()) return;
     const v = document.createElement('video');
     v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
     v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
     const ready = new Promise((r) => v.addEventListener('canplay', r, { once: true }));
-    v.addEventListener('error', () => { if (v.src !== src(m.src)) v.src = src(m.src); }, { once: true });
-    v.src = here.get(f.querySelector('video'))?.url || src(m.src); // already fetched for the page, or streamed
+    v.src = here.get(tile)?.url || src(m.src); // could not be fetched in one piece: streamed
     into.append(v);
-    const mine = () => layer === into && !closing;
     await ready;
     if (!mine()) return;
     try {
@@ -678,16 +698,14 @@ function openViewer(list, start) {
     } catch {} // not allowed to play: the still stays
   }
   function show(i, first) {
-    at = (i + list.length) % list.length;
+    const from = at;
+    at = round(i);
+    if (from >= 0) leave(from, layer);
     const old = layer, { still, time } = picture(at);
     layer = document.createElement('div');
     layer.append(still);
     box.append(layer);
     size();
-    if (!first) {
-      const r = list[at].f.getBoundingClientRect();
-      if (r.top < 0 || r.bottom > innerHeight) list[at].f.scrollIntoView({ block: 'center' });
-    }
     if (first) layer.classList.add('on');
     else {
       const mine = layer;
@@ -695,12 +713,66 @@ function openViewer(list, start) {
       if (still.decode) Promise.race([still.decode().catch(() => {}), wait(600)]).then(go); else go();
       setTimeout(() => { if (old) { old.querySelector('video')?.pause(); old.remove(); } }, SWAP + 650);
     }
+    arrived(time);
+  }
+  function arrived(time) {
+    // this clip first, then the ones beside it, so that swiping on finds them ready
+    viewing = [0, 1, -1].map((d) => list[round(at + d)].f.querySelector('video')).filter((v, k, a) => v && a.indexOf(v) === k);
+    next();
     if (list[at].m.type === 'video') clip(at, layer, time);
     const n = el.querySelector('.vcount');
     if (n) n.textContent = `${at + 1} / ${list.length}`;
-    for (const d of [1, -1]) { const p = posterOf(list[(at + d + list.length) % list.length].m); if (p) new Image().src = p; } // neighbours
+    for (const d of [1, -1]) { const p = posterOf(list[round(at + d)].m); if (p) new Image().src = p; } // neighbours
   }
-  const step = (d) => { if (list.length > 1 && !closing) show(at + d); };
+  /* Phones: like a strip of pictures. The shot moves with the finger and the next one comes right
+     behind it; nothing fades or changes shape, so there is nothing to jump. */
+  let side = null, finish = null; // the neighbour being pulled in; ends a running slide at once
+  const place = (x) => {
+    box.style.transform = x ? `translateX(${x}px)` : '';
+    if (side) side.node.style.transform = `translateX(${x + side.d * innerWidth}px)`;
+  };
+  function neighbour(d) {
+    if (side?.d === d) return;
+    side?.node.remove();
+    const i = round(at + d), { still, time } = picture(i), node = document.createElement('div'), pic = document.createElement('div');
+    node.className = 'vbox vside';
+    pic.className = 'on';
+    pic.append(still);
+    node.append(pic);
+    sizeOf(node, i);
+    el.append(node);
+    side = { d, i, node, pic, time };
+  }
+  function slide(from, go) { // go: on to the neighbour, otherwise back to the middle
+    const s = side, to = go ? -s.d * innerWidth : 0;
+    const opts = { duration: Math.max(160, Math.min(340, Math.abs(to - from) * 0.9)), easing: 'cubic-bezier(.2, .7, .3, 1)', fill: 'forwards' };
+    const T = (x) => ({ transform: `translateX(${x}px)` });
+    const runs = [box.animate([T(from), T(to)], opts)];
+    if (s) runs.push(s.node.animate([T(from + s.d * innerWidth), T(to + s.d * innerWidth)], opts));
+    finish = () => {
+      finish = null;
+      if (go) { // the neighbour's picture moves into the box, at the very same place: nothing changes to the eye
+        box.classList.add('steady');
+        leave(at, layer);
+        for (const old of [...box.children]) old.remove();
+        at = s.i;
+        layer = s.pic;
+        size();
+        box.append(layer);
+      }
+      runs.forEach((r) => r.cancel());
+      place(0);
+      s?.node.remove();
+      side = null;
+      if (go) { void box.offsetWidth; box.classList.remove('steady'); arrived(s.time); }
+    };
+    runs[0].onfinish = () => finish?.();
+  }
+  const step = (d) => {
+    if (list.length < 2 || closing) return;
+    finish?.();
+    if (innerWidth <= PHONE && !REDUCED) { neighbour(d); slide(0, true); } else show(at + d);
+  };
 
   // from the tile's place to the middle, and back
   const move = (f, back) => {
@@ -714,20 +786,25 @@ function openViewer(list, start) {
   };
   async function close(fromHistory) {
     if (closing) return;
+    finish?.();
     closing = true;
     if (!fromHistory && history.state?.viewer) history.back();
     const v = layer?.querySelector('video.seen'), tile = tileClip(at);
     v?.pause();
     if (v && tile) tile.currentTime = v.currentTime; // the page goes on from here
+    const f = list[at].f, r = f.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > innerHeight) f.scrollIntoView({ block: 'center' }); // the shot returns to its own place
     el.classList.remove('open');
-    const f = list[at].f, run = move(f, true);
+    const run = move(f, true);
     if (!run) box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, fill: 'forwards' });
     await Promise.race([run ? run.finished : wait(260), wait(700)]);
     removeEventListener('popstate', onBack);
     removeEventListener('resize', size);
+    view?.removeEventListener('resize', onZoom);
     document.documentElement.classList.remove('viewing');
     el.close(); el.remove();
     history.scrollRestoration = 'auto';
+    viewing = null;
     cover(false);
     f.focus({ preventScroll: true });
   }
@@ -737,29 +814,43 @@ function openViewer(list, start) {
   el.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); });
   el.querySelector('.vprev')?.addEventListener('click', (e) => { e.stopPropagation(); step(-1); });
   el.querySelector('.vnext')?.addEventListener('click', (e) => { e.stopPropagation(); step(1); });
-  // fingers: the shot follows a little; sideways goes to the next one (round and round), down or up closes
-  let down = null, swiped = false;
+  // fingers: sideways pulls the next shot in, up or down closes. Zoomed in with two fingers, a finger
+  // only moves around the picture.
+  let down = null, axis = '', swiped = false;
+  const view = window.visualViewport, zoomed = () => (view?.scale || 1) > 1.05;
+  const onZoom = () => el.classList.toggle('zoomed', zoomed());
+  view?.addEventListener('resize', onZoom);
   const letGo = () => {
-    if (box.style.transform) box.animate([{ transform: box.style.transform }, { transform: 'none' }], { duration: 320, easing: EASE });
-    box.style.transform = '';
-    down = null;
+    if (!down) return;
+    const x = axis === 'x' ? down.x : 0;
+    if (axis === 'x' && side) slide(x, false);
+    else if (axis === 'y') {
+      box.animate([{ transform: box.style.transform || 'none' }, { transform: 'none' }], { duration: 260, easing: EASE });
+      box.style.transform = '';
+    }
+    down = null; axis = '';
   };
   el.addEventListener('pointerdown', (e) => {
     swiped = false;
     if (!e.isPrimary) return letGo(); // a second finger: pinching, not swiping
-    down = e.pointerType === 'mouse' ? null : [e.clientX, e.clientY];
+    finish?.();
+    down = e.pointerType === 'mouse' || zoomed() ? null : { x0: e.clientX, y0: e.clientY, x: 0, y: 0, t: e.timeStamp };
+    axis = '';
   });
   el.addEventListener('pointermove', (e) => {
-    if (!down || closing) return;
-    const dx = e.clientX - down[0], dy = e.clientY - down[1];
-    box.style.transform = Math.abs(dx) > Math.abs(dy) ? `translateX(${dx * 0.45}px)` : `translateY(${dy * 0.45}px)`;
+    if (!down || !e.isPrimary || closing) return;
+    down.x = e.clientX - down.x0; down.y = e.clientY - down.y0;
+    if (!axis && Math.hypot(down.x, down.y) > 8) axis = Math.abs(down.x) > Math.abs(down.y) ? (list.length > 1 ? 'x' : '-') : 'y';
+    if (axis === 'x') { neighbour(down.x < 0 ? 1 : -1); place(down.x); }
+    if (axis === 'y') box.style.transform = `translateY(${down.y}px)`;
   });
   el.addEventListener('pointerup', (e) => {
     if (!down || !e.isPrimary) return;
-    const dx = e.clientX - down[0], dy = e.clientY - down[1];
-    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { swiped = true; letGo(); step(dx < 0 ? 1 : -1); }
-    else if (Math.abs(dy) > 70) { swiped = true; down = null; close(); }
-    else { swiped = Math.hypot(dx, dy) > 10; letGo(); }
+    const fast = Math.abs(down.x) / Math.max(1, e.timeStamp - down.t) > 0.35; // px per ms: a flick is enough
+    swiped = !!axis;
+    if (axis === 'x' && side && (Math.abs(down.x) > innerWidth * 0.28 || (fast && Math.abs(down.x) > 24))) { slide(down.x, true); down = null; axis = ''; }
+    else if (axis === 'y' && Math.abs(down.y) > 80) { down = null; axis = ''; close(); }
+    else letGo();
   });
   el.addEventListener('pointercancel', letGo);
   // a click beside the shot goes back to the project; on the shot itself it does nothing
@@ -770,7 +861,7 @@ function openViewer(list, start) {
 
   document.body.append(el);
   document.documentElement.classList.add('viewing');
-  cover(true); // the clips of the page rest
+  cover(true, false); // the clips of the page rest, but what is being fetched goes on
   el.showModal();
   el.focus({ preventScroll: true }); // the window itself, not its first button
   history.scrollRestoration = 'manual'; // the page stays at the shot you closed

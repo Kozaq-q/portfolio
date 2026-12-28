@@ -264,7 +264,10 @@ a.cell:hover .label, a.cell:focus-visible .label { opacity: 1; transform: none; 
 .viewer::before { content: ""; position: absolute; inset: 0; background: rgba(11, 11, 10, .74); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); opacity: 0; transition: opacity .4s ease; }
 .viewer.open::before { opacity: 1; }
 .vbox { position: relative; overflow: hidden; cursor: default; transition: width .45s cubic-bezier(.45, 0, .2, 1), height .45s cubic-bezier(.45, 0, .2, 1); }
-.vbox.steady { transition: none; }
+.vbox.steady, .vbox.steady > div { transition: none; }
+.viewer > .vbox { grid-area: 1 / 1; will-change: transform; }
+.vside, .vside > div { transition: none; }
+.viewer.zoomed { touch-action: pan-x pan-y pinch-zoom; }
 .vbox > div { position: absolute; inset: 0; opacity: 0; transition: opacity .45s cubic-bezier(.45, 0, .4, 1); }
 .vbox > .on { opacity: 1; }
 .vbox img, .vbox canvas, .vbox video { position: absolute; left: -1px; top: -1px; width: calc(100% + 2px); height: calc(100% + 2px); object-fit: cover; }
